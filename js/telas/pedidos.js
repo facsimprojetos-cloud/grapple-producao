@@ -167,6 +167,12 @@ async function abrir(p) {
     if (error) { toast(msgErro(error), 'erro'); return false; }
     toast(n ? `Pedido cancelado. ${n} linha(s) em lote foram para o estoque.` : 'Pedido cancelado.', 'ok'); render(el0);
   } });
+  if (pode && !itens.some(i => i.alocado > 0)) botoes.push({ texto: 'Excluir pedido', classe: 'perigo', acao: async () => {
+    if (!await confirmar('Excluir pedido', `Excluir o pedido <b>${h(p.numero)}</b> de ${h(p.cliente_nome)}? Ele some do sistema e as peças saem do saldo a produzir. Não dá para desfazer (é só importar o PDF de novo).`, 'Excluir', 'perigo')) return false;
+    const { error } = await db.rpc('pedido_excluir', { p_id: p.id });
+    if (error) { toast(msgErro(error), 'erro'); return false; }
+    toast(`Pedido ${p.numero} excluído.`, 'ok'); render(el0);
+  } });
   if (pode && p.situacao !== 'CANCELADO') botoes.push({ texto: p.situacao === 'ENTREGUE' ? 'Desfazer entrega' : 'Marcar entregue', acao: async () => {
     if (p.situacao === 'ATIVO' && p.status_producao !== 'PRONTO' && !await confirmar('Entregar', 'Este pedido ainda não está pronto. Marcar como entregue assim mesmo?', 'Marcar entregue')) return false;
     const { error } = await db.rpc('pedido_entregar', { p_id: p.id, p_entregue: p.situacao !== 'ENTREGUE' });
