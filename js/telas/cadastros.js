@@ -2,30 +2,28 @@ import { db, tem } from '../app.js';
 import { h, moeda, chip, modal, ler, toast, msgErro, limparCache, cadastros, confirmar } from '../util.js';
 
 // Configuração de cada cadastro. pk = chave; campos.tipo: texto | numero | etapas | ref (outra tabela) | lista
-const CATEGORIAS = ['Kimono', 'Kimono infantil', 'Kimono feminino', 'Rash guard', 'Bermuda / fight short', 'Calça', 'Camiseta', 'Faixa', 'Acessório'];
+const CATEGORIAS = ['Kimono adulto', 'Kimono infantil', 'Calça', 'Calça infantil', 'Blusa', 'Blusa infantil', 'Faixa', 'Acessório'];
 const T = {
+  modelos: { nome: 'Modelos', pk: 'chave', ordem: 'chave', ativo: true, campos: [
+    { k: 'chave', r: 'Código do modelo (SKU sem tamanho, ex.: KPP-M*)', req: true }, { k: 'nome', r: 'Nome', req: true }, { k: 'cor', r: 'Cor' },
+    { k: 'categoria', r: 'Categoria', tipo: 'lista', lista: () => CATEGORIAS }],
+    cab: ['Código', 'Modelo', 'Cor', 'Categoria', 'SKUs'], col: (x, c) => [h(x.chave), h(x.nome), h(x.cor || ''), h(x.categoria || ''), c.skus.filter(s => s.modelo_chave === x.chave).sort((a, b) => (c.tamanhos.find(t => t.codigo === a.tamanho)?.ordem ?? 99) - (c.tamanhos.find(t => t.codigo === b.tamanho)?.ordem ?? 99)).map(s => s.tamanho || s.sku).join(' ')] },
+  skus: { nome: 'SKUs', pk: 'sku', ordem: 'sku', ativo: true, campos: [
+    { k: 'sku', r: 'SKU', req: true }, { k: 'modelo_chave', r: 'Modelo', tipo: 'lista', lista: c => c.modelos.map(m => m.chave), req: true },
+    { k: 'tamanho', r: 'Tamanho', tipo: 'lista', lista: c => c.tamanhos.map(t => t.codigo) }, { k: 'gtin', r: 'GTIN / EAN' }, { k: 'descricao', r: 'Descrição no Tiny', largo: true }],
+    cab: ['SKU', 'Modelo', 'Tam.', 'GTIN', 'Descrição no Tiny'], col: (x, c) => [h(x.sku), h(x.modelo_chave) + `<div class="peq muted">${h([c.modMap.get(x.modelo_chave)?.nome, c.modMap.get(x.modelo_chave)?.cor].filter(Boolean).join(' · '))}</div>`, h(x.tamanho || ''), h(x.gtin || ''), `<span class="peq">${h(x.descricao || '')}</span>`] },
   clientes: { nome: 'Clientes', pk: 'id', ordem: 'nome', ativo: true, perfil: ['cadastros', 'comercial'], campos: [
-    { k: 'nome', r: 'Nome (academia, equipe, empresa)', req: true }, { k: 'razao_social', r: 'Razão social' }, { k: 'documento', r: 'CNPJ / CPF' },
-    { k: 'inscricao_estadual', r: 'Inscrição estadual' }, { k: 'contato', r: 'Contato' }, { k: 'telefone', r: 'Celular / WhatsApp' },
-    { k: 'email', r: 'E-mail' }, { k: 'endereco', r: 'Endereço', largo: true }, { k: 'cidade', r: 'Cidade' }, { k: 'uf', r: 'UF' },
-    { k: 'observacao', r: 'Observação', largo: true }],
-    cab: ['Cliente', 'Documento', 'Contato', 'Telefone', 'Cidade'], col: x => [h(x.nome) + (x.razao_social ? `<div class="peq muted">${h(x.razao_social)}</div>` : ''), h(x.documento || ''), h(x.contato || ''), h(x.telefone || ''), h([x.cidade, x.uf].filter(Boolean).join('/'))] },
-  produtos: { nome: 'Produtos', pk: 'id', ordem: 'referencia', ativo: true, campos: [
-    { k: 'referencia', r: 'Referência', req: true }, { k: 'nome', r: 'Nome', req: true },
-    { k: 'categoria', r: 'Categoria', tipo: 'lista', lista: () => CATEGORIAS },
-    { k: 'tecido_base', r: 'Tecido padrão', tipo: 'lista', lista: c => c.tecidos.map(t => t.nome) },
-    { k: 'grupo_tamanho', r: 'Grade de tamanhos', tipo: 'lista', lista: c => [...new Set(c.tamanhos.map(t => t.grupo))] },
-    { k: 'preco_venda', r: 'Preço de venda (R$)', tipo: 'numero' }, { k: 'preco_custo', r: 'Custo (R$)', tipo: 'numero' }],
-    cab: ['Ref.', 'Produto', 'Categoria', 'Grade', 'Preço', 'Custo'], col: x => [h(x.referencia), h(x.nome) + (x.tecido_base ? `<div class="peq muted">${h(x.tecido_base)}</div>` : ''), h(x.categoria || ''), h(x.grupo_tamanho || ''), x.preco_venda != null ? moeda(x.preco_venda) : '—', x.preco_custo != null ? moeda(x.preco_custo) : '—'] },
-  tecidos: { nome: 'Tecidos', pk: 'id', ordem: 'nome', campos: [{ k: 'nome', r: 'Tecido', req: true }, { k: 'descricao', r: 'Descrição (gramatura, composição…)' }], cab: ['Tecido', 'Descrição'], col: x => [h(x.nome), h(x.descricao || '')] },
-  cores: { nome: 'Cores', pk: 'id', ordem: 'nome', campos: [{ k: 'nome', r: 'Cor', req: true }], cab: ['Cor'], col: x => [h(x.nome)] },
+    { k: 'nome', r: 'Nome', req: true }, { k: 'documento', r: 'CNPJ / CPF' }, { k: 'telefone', r: 'Telefone' }, { k: 'email', r: 'E-mail' },
+    { k: 'endereco', r: 'Endereço', largo: true }, { k: 'cidade', r: 'Cidade' }, { k: 'uf', r: 'UF' }, { k: 'cep', r: 'CEP' }, { k: 'observacao', r: 'Observação', largo: true }],
+    cab: ['Cliente', 'Documento', 'Telefone', 'Cidade'], col: x => [h(x.nome), h(x.documento || ''), h(x.telefone || ''), h([x.cidade, x.uf].filter(Boolean).join('/'))] },
+  etapas: { nome: 'Etapas de produção', pk: 'codigo', ordem: 'ordem', ativo: true, campos: [
+    { k: 'codigo', r: 'Código (sem espaço, ex.: BORDADO)', req: true }, { k: 'nome', r: 'Nome', req: true }, { k: 'ordem', r: 'Ordem', tipo: 'numero', req: true }],
+    cab: ['Ordem', 'Etapa', 'Código'], col: x => [x.ordem, h(x.nome), h(x.codigo)] },
   tamanhos: { nome: 'Tamanhos', pk: 'codigo', ordem: 'ordem', campos: [{ k: 'codigo', r: 'Tamanho', req: true },
-    { k: 'grupo', r: 'Grade (grupo)', tipo: 'lista', lista: c => [...new Set(c.tamanhos.map(t => t.grupo))], req: true }, { k: 'ordem', r: 'Ordem de exibição', tipo: 'numero' }],
-    cab: ['Tamanho', 'Grade', 'Ordem'], col: x => [h(x.codigo), h(x.grupo), x.ordem] },
-  vendedores: { nome: 'Vendedores', pk: 'nome', ordem: 'nome', campos: [{ k: 'nome', r: 'Nome', req: true }], cab: ['Vendedor'], col: x => [h(x.nome)] },
-  formas_pagamento: { nome: 'Formas de pagamento', pk: 'nome', ordem: 'nome', campos: [{ k: 'nome', r: 'Forma', req: true }], cab: ['Forma de pagamento'], col: x => [h(x.nome)] },
+    { k: 'familia', r: 'Família (A adulto, M infantil, F feminino, * letras)', tipo: 'lista', lista: () => ['A', 'M', 'F', '*'], req: true }, { k: 'ordem', r: 'Ordem de exibição', tipo: 'numero' }],
+    cab: ['Tamanho', 'Família', 'Ordem'], col: x => [h(x.codigo), h(x.familia), x.ordem] },
 };
-let aba = 'clientes';
+let aba = 'modelos';
 let busca = '';
 
 const podeEditar = (t) => (t.perfil || ['cadastros']).some(p => tem(p));
@@ -78,7 +76,7 @@ function form(reg, c, depois) {
       const d = {};
       t.campos.forEach(x => {
         const v = f.elements[x.k].value.trim();
-        d[x.k] = v === '' ? null : x.tipo === 'numero' ? Number(v.replace(',', '.')) : x.k === 'uf' ? v.toUpperCase() : v;
+        d[x.k] = v === '' ? null : x.tipo === 'numero' ? Number(v.replace(',', '.')) : ['uf', 'sku', 'chave', 'codigo', 'modelo_chave', 'tamanho'].includes(x.k) ? v.toUpperCase() : v;
       });
       if (reg && t.ativo) d.ativo = f.elements.ativo.checked;
       const { error } = reg ? await db.from(aba).update(d).eq(t.pk, reg[t.pk]) : await db.from(aba).insert(d);

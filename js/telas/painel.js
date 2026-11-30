@@ -1,48 +1,36 @@
 import { db, ctx } from '../app.js';
-import { h, num, moeda, data, chip, ler, hojeISO } from '../util.js';
+import { h, num, data, chip, ler, hojeISO, cadastros } from '../util.js';
 
-// Painel comercial: o que está em negociação, o que pode virar pedido e quanto converte.
 export async function render(el) {
-  const desde = new Date(Date.now() - 90 * 86400000).toLocaleDateString('en-CA');
-  const [orcs, peds] = await Promise.all([
-    ler(db.from('v_orcamentos').select('id,numero,tipo,status,total,pecas,cliente_nome,data,vencido,valido_ate,motivo_recusa,criado_em').gte('data', desde)),
-    ler(db.from('v_pedidos').select('id,numero,cliente_nome,status,total,pecas,previsao_entrega').in('status', ['ABERTO', 'EM_PRODUCAO']).order('previsao_entrega', { ascending: true, nullsFirst: false })),
+  const [peds, ag, lotes, cad] = await Promise.all([
+    ler(db.from('v_pedidos').select('id,numero,cliente_nome,tipo,previsao_entrega,pecas,alocado,produzido,saldo,status_producao').eq('situacao', 'ATIVO')),
+    ler(db.from('v_agregador').select('modelo_chave,modelo_nome,cor,saldo')),
+    ler(db.from('v_lotes').select('id,numero,etapa_codigo,etapa_nome,pecas,previsao,modelo_nome,cor').eq('situacao', 'EM_PRODUCAO')),
+    cadastros(db),
   ]);
-  const cli = orcs.filter(o => o.tipo === 'CLIENTE');
-  const st = (s, l = cli) => l.filter(o => o.status === s);
-  const soma = (l) => l.reduce((a, o) => a + Number(o.total), 0);
-  const fechados = cli.filter(o => ['PEDIDO', 'RECUSADO'].includes(o.status));
-  const conv = fechados.length ? Math.round(100 * st('PEDIDO').length / fechados.length) : null;
-  const convValor = soma(fechados) ? Math.round(100 * soma(st('PEDIDO')) / soma(fechados)) : null;
-  const motivos = new Map(); st('RECUSADO').forEach(o => { const k = (o.motivo_recusa || 'Sem motivo').trim(); motivos.set(k, (motivos.get(k) || 0) + 1); });
-  const vencendo = cli.filter(o => ['ELABORACAO', 'ENVIADO'].includes(o.status)).sort((a, b) => String(a.valido_ate).localeCompare(String(b.valido_ate))).slice(0, 10);
   const hoje = hojeISO();
-  const estoque = orcs.filter(o => o.tipo === 'ESTOQUE' && ['ELABORACAO', 'APROVADO'].includes(o.status));
-  const kpi = (rot, val, sub = '', cls = '') => `<a class="kpi ${cls}" href="#/orcamentos"><div class="rot">${rot}</div><div class="val">${val}</div><div class="peq muted">${sub}</div></a>`;
+  const atrasados = peds.filter(p => p.previsao_entrega && p.previsao_entrega < hoje && p.status_producao !== 'PRONTO').sort((a, b) => a.previsao_entrega.localeCompare(b.previsao_entrega));
+  const prontos = peds.filter(p => p.status_producao === 'PRONTO');
+  const modelos = new Map(); ag.forEach(a => { const m = modelos.get(a.modelo_chave) || { nome: a.modelo_nome, cor: a.cor, saldo: 0 }; m.saldo += a.saldo; modelos.set(a.modelo_chave, m); });
+  const top = [...modelos.entries()].sort((a, b) => b[1].saldo - a[1].saldo).slice(0, 8);
+  const kpi = (rot, val, sub, href, cls = '') => `<a class="kpi ${cls}" href="${href}"><div class="rot">${rot}</div><div class="val">${val}</div><div class="peq muted">${sub}</div></a>`;
   el.innerHTML = `
-    <div class="cab"><div><h1>Olá, ${h(ctx.nome)}</h1><p>Orçamentos dos últimos 90 dias.</p></div></div>
-    <h2>Funil de clientes</h2>
+    <div class="cab"><div><h1>Olá, ${h(ctx.nome)}</h1><p>Pedidos, saldo a produzir e lotes em andamento.</p></div></div>
     <div class="grade g4">
-      ${kpi('Em elaboração', st('ELABORACAO').length, moeda(soma(st('ELABORACAO'))))}
-      ${kpi('Enviados · aguardando', st('ENVIADO').length, moeda(soma(st('ENVIADO'))))}
-      ${kpi('Aprovados · virar pedido', st('APROVADO').length, moeda(soma(st('APROVADO'))), st('APROVADO').length ? 'ok' : '')}
-      ${kpi('Viraram pedido', st('PEDIDO').length, moeda(soma(st('PEDIDO'))))}
-    </div>
-    <div class="grade g4" style="margin-top:12px">
-      ${kpi('Conversão (qtd.)', conv == null ? '—' : conv + '%', 'pedidos ÷ (pedidos + recusados)')}
-      ${kpi('Conversão (R$)', convValor == null ? '—' : convValor + '%', 'em valor')}
-      ${kpi('Recusados', st('RECUSADO').length, moeda(soma(st('RECUSADO'))), st('RECUSADO').length ? 'erro' : '')}
-      ${kpi('Produção p/ estoque', estoque.length, num(estoque.reduce((a, o) => a + o.pecas, 0)) + ' peças a aprovar/produzir')}
+      ${kpi('Pedidos ativos', peds.length, num(peds.reduce((a, p) => a + p.pecas, 0)) + ' peças', '#/pedidos')}
+      ${kpi('Sem lote (a produzir)', num(ag.reduce((a, x) => a + x.saldo, 0)), modelos.size + ' modelo(s)', '#/agregador', ag.length ? 'alerta' : '')}
+      ${kpi('Em produção', num(lotes.reduce((a, l) => a + l.pecas, 0)), lotes.length + ' lote(s)', '#/lotes')}
+      ${kpi('Pedidos prontos', prontos.length, 'para entregar', '#/pedidos', prontos.length ? 'ok' : '')}
     </div>
     <div class="grade g2" style="margin-top:18px">
-      <div class="card"><h2>Em negociação · por validade</h2>
-        ${vencendo.length ? `<table><tbody>${vencendo.map(o => `<tr><td class="forte">${h(o.numero)}</td><td>${h(o.cliente_nome)}</td><td class="n">${moeda(o.total)}</td>
-          <td>${o.vencido ? chip('Vencido ' + data(o.valido_ate), 'erro') : o.valido_ate <= hoje ? chip('Vence hoje', 'alerta') : 'até ' + data(o.valido_ate)}</td></tr>`).join('')}</tbody></table>` : '<p class="muted">Nada em negociação.</p>'}</div>
-      <div class="card"><h2>Por que perdemos</h2>
-        ${motivos.size ? `<table><tbody>${[...motivos.entries()].sort((a, b) => b[1] - a[1]).map(([m, q]) => `<tr><td>${h(m)}</td><td class="n">${q}</td></tr>`).join('')}</tbody></table>` : '<p class="muted">Nenhum orçamento recusado.</p>'}</div>
+      <div class="card"><h2>Lotes por etapa</h2>
+        <table><tbody>${cad.etapas.filter(e => e.ativo).map(e => { const ls = lotes.filter(l => l.etapa_codigo === e.codigo);
+          return `<tr><td>${h(e.nome)}</td><td class="n">${ls.length} lote(s)</td><td class="n forte">${num(ls.reduce((a, l) => a + l.pecas, 0))} pç</td><td>${ls.some(l => l.previsao && l.previsao < hoje) ? chip('atrasado', 'erro') : ''}</td></tr>`; }).join('')}</tbody></table></div>
+      <div class="card"><h2>Maiores saldos sem lote</h2>
+        ${top.length ? `<table><tbody>${top.map(([k, m]) => `<tr><td>${h(m.nome)} ${m.cor ? '· ' + h(m.cor) : ''}<div class="peq muted">${h(k)}</div></td><td class="n forte">${num(m.saldo)}</td></tr>`).join('')}</tbody></table>
+          <a class="btn" href="#/agregador" style="margin-top:8px">Montar lote</a>` : '<p class="muted">Tudo já está em lote.</p>'}</div>
     </div>
-    <div class="card"><h2>Pedidos em andamento</h2>
-      ${peds.length ? `<table><thead><tr><th>Pedido</th><th>Cliente / destino</th><th>Previsão</th><th class="n">Peças</th><th class="n">Total</th></tr></thead><tbody>${peds.slice(0, 15).map(p => `<tr><td class="forte">${h(p.numero)}</td><td>${h(p.cliente_nome)}</td>
-        <td>${data(p.previsao_entrega)} ${p.previsao_entrega && p.previsao_entrega < hoje ? chip('Atrasado', 'erro') : ''}</td><td class="n">${num(p.pecas)}</td><td class="n">${moeda(p.total)}</td></tr>`).join('')}</tbody></table>`
-        : '<p class="muted">Nenhum pedido em andamento.</p>'}</div>`;
+    <div class="card"><h2>Pedidos atrasados ${atrasados.length ? chip(atrasados.length, 'erro') : ''}</h2>
+      ${atrasados.length ? `<table><thead><tr><th>Pedido</th><th>Cliente</th><th>Entrega</th><th class="n">Peças</th><th class="n">Prontas</th><th class="n">Sem lote</th></tr></thead><tbody>${atrasados.slice(0, 15).map(p => `<tr><td class="forte">${h(p.numero)}</td><td>${h(p.cliente_nome)}</td><td>${data(p.previsao_entrega)}</td>
+        <td class="n">${num(p.pecas)}</td><td class="n">${num(p.produzido)}</td><td class="n">${num(p.saldo)}</td></tr>`).join('')}</tbody></table>` : '<p class="muted">Nenhum pedido atrasado.</p>'}</div>`;
 }

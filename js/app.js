@@ -1,7 +1,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { SUPABASE_URL, SUPABASE_KEY, SCHEMA, EMPRESA } from './config.js';
 // Versão publicada: muda a cada atualização para o navegador não usar telas antigas do cache
-const VERSAO = '202611301500'; // atualizar a cada publicação
+const VERSAO = '202611301730'; // atualizar a cada publicação
 import { h, toast, modal } from './util.js';
 
 // Chegou pelo link de "Esqueci minha senha" do e-mail?
@@ -22,9 +22,11 @@ export function tem(perfil) {
 const ROTAS = [
   { grupo: 'Início' },
   { hash: '#/painel', nome: 'Painel', ico: '📊', modulo: 'painel' },
-  { grupo: 'Comercial' },
-  { hash: '#/orcamentos', nome: 'Orçamentos', ico: '📝', modulo: 'orcamentos' },
-  { hash: '#/pedidos', nome: 'Pedidos', ico: '📦', modulo: 'pedidos' },
+  { grupo: 'Pedidos' },
+  { hash: '#/pedidos', nome: 'Pedidos (Tiny)', ico: '📦', modulo: 'pedidos' },
+  { grupo: 'Produção' },
+  { hash: '#/agregador', nome: 'Montar lote', ico: '🧮', modulo: 'agregador' },
+  { hash: '#/lotes', nome: 'Lotes de produção', ico: '🧵', modulo: 'lotes' },
   { grupo: 'Gestão' },
   { hash: '#/cadastros', nome: 'Cadastros', ico: '🗂️', modulo: 'cadastros' },
   { hash: '#/usuarios', nome: 'Usuários', ico: '👥', modulo: 'usuarios', perfil: 'admin' },
@@ -45,7 +47,7 @@ function montarLayout() {
     <div class="topo-mobile"><button id="abre-menu" aria-label="Abrir menu">☰</button><span class="t">${h(EMPRESA)}</span></div>
     <div class="layout">
       <aside class="lateral" id="lateral">
-        <div class="marca">${h(EMPRESA)}<small>Orçamentos · Pedidos</small></div>
+        <div class="marca">${h(EMPRESA)}<small>Pedidos · Lotes de produção</small></div>
         <nav class="menu">${itens}</nav>
         <div class="usuario-box">
           <div class="nome">${h(ctx.nome)}</div>

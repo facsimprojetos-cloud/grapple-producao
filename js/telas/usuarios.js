@@ -2,9 +2,9 @@ import { db, ctx } from '../app.js';
 import { h, dataHora, chip, modal, ler, toast, msgErro, chamar, confirmar } from '../util.js';
 
 const PERFIS = [
-  ['admin', 'Administrador (tudo)'], ['supervisor', 'Supervisor (cancela pedidos, vê auditoria)'],
-  ['comercial', 'Comercial (orçamentos, pedidos, clientes)'], ['cadastros', 'Cadastros (produtos, tecidos, cores, tamanhos…)'],
-  ['producao', 'Produção (ordens de produção — em breve)'], ['financeiro', 'Financeiro'], ['consulta', 'Só consulta'],
+  ['admin', 'Administrador (tudo)'], ['supervisor', 'Supervisor (reabre lotes concluídos, vê auditoria)'],
+  ['comercial', 'Comercial (importa pedidos do Tiny, cancela e entrega pedidos)'], ['pcp', 'PCP (monta e cancela lotes de produção)'],
+  ['producao', 'Produção (move lotes entre etapas e conclui)'], ['cadastros', 'Cadastros (modelos, SKUs, etapas, tamanhos)'], ['consulta', 'Só consulta'],
 ];
 
 export async function render(el) {

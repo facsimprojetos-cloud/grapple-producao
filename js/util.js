@@ -132,24 +132,23 @@ export function opcoes(lista, valor, rotulo = 'nome', id = 'id', vazio = 'Seleci
 const cache = {};
 export async function cadastros(db, forcar = false) {
   if (!forcar && cache.v && Date.now() - cache.t < 60000) return cache.v;
-  const [clientes, produtos, tecidos, cores, tamanhos, vendedores, formas] = await Promise.all([
+  const [clientes, modelos, skus, tamanhos, etapas] = await Promise.all([
     ler(db.from('clientes').select('*').order('nome')),
-    ler(db.from('produtos').select('*').order('referencia')),
-    ler(db.from('tecidos').select('*').order('nome')),
-    ler(db.from('cores').select('*').order('nome')),
-    ler(db.from('tamanhos').select('*').order('ordem').order('codigo')),
-    ler(db.from('vendedores').select('*').order('nome')),
-    ler(db.from('formas_pagamento').select('*').order('nome')),
+    ler(db.from('modelos').select('*').order('chave')),
+    ler(db.from('skus').select('*').order('sku').limit(5000)),
+    ler(db.from('tamanhos').select('*').order('ordem')),
+    ler(db.from('etapas').select('*').order('ordem')),
   ]);
-  cache.v = { clientes, produtos, tecidos, cores, tamanhos, vendedores, formas }; cache.t = Date.now();
+  cache.v = { clientes, modelos, skus, tamanhos, etapas, skuMap: new Map(skus.map(s => [s.sku, s])), modMap: new Map(modelos.map(m => [m.chave, m])) };
+  cache.t = Date.now();
   return cache.v;
 }
 export function limparCache() { cache.v = null; }
 
-export const PERSONALIZACOES = ['BORDADO', 'PATCH', 'SILK', 'SUBLIMACAO', 'DTF', 'OUTRO'];
-export const NOME_PERS = { BORDADO: 'Bordado', PATCH: 'Patch', SILK: 'Silk', SUBLIMACAO: 'Sublimação', DTF: 'DTF', OUTRO: 'Outro' };
-export const STATUS_ORC = { ELABORACAO: 'Em elaboração', ENVIADO: 'Enviado', APROVADO: 'Aprovado', PEDIDO: 'Virou pedido', RECUSADO: 'Recusado', CANCELADO: 'Cancelado' };
-export const STATUS_PED = { ABERTO: 'Aberto', EM_PRODUCAO: 'Em produção', CONCLUIDO: 'Concluído', CANCELADO: 'Cancelado' };
+export const STATUS_PROD = { AGUARDANDO: ['Aguardando lote', 'alerta'], PARCIAL: ['Parcial em lote', 'info'], EM_PRODUCAO: ['Em produção', 'info'],
+  PRONTO: ['Pronto', 'ok'], ENTREGUE: ['Entregue', 'ok'], CANCELADO: ['Cancelado', 'erro'] };
+export const nomeModelo = (m) => m ? [m.nome, m.cor].filter(Boolean).join(' · ') : '';
+export const ordTam = (cad, t) => cad.tamanhos.find(x => x.codigo === t)?.ordem ?? 99;
 export function somaDias(isoData, n) { const d = new Date(isoData + 'T12:00:00'); d.setDate(d.getDate() + n); return d.toLocaleDateString('en-CA'); }
 
 // ---------- Impressão ----------

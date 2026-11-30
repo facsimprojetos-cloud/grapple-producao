@@ -1,15 +1,14 @@
--- GRAPPLE SPORT — orçamentos e pedidos
--- Projeto Supabase PROJETOS, schema "grapple". Mesmo padrão do app KLINIK.
+-- GRAPPLE SPORT — pedidos do Tiny → agregador de produção → lotes
+-- Projeto Supabase PROJETOS, schema "grapple". Mesmo padrão dos apps KLINIK / YAZFIT.
+-- Substitui a primeira versão (orçamentos próprios), que só tinha dados de teste.
 
-create schema if not exists grapple;
+drop schema if exists grapple cascade;
+create schema grapple;
 grant usage on schema grapple to authenticated;
 
--- ---------- Tipos ----------
-create type grapple.orcamento_tipo as enum ('CLIENTE', 'ESTOQUE');
-create type grapple.orcamento_status as enum ('ELABORACAO', 'ENVIADO', 'APROVADO', 'PEDIDO', 'RECUSADO', 'CANCELADO');
-create type grapple.item_tipo as enum ('PRODUTO', 'SERVICO', 'FRETE');
-create type grapple.personalizacao_tipo as enum ('BORDADO', 'PATCH', 'SILK', 'SUBLIMACAO', 'DTF', 'OUTRO');
-create type grapple.pedido_status as enum ('ABERTO', 'EM_PRODUCAO', 'CONCLUIDO', 'CANCELADO');
+create type grapple.pedido_tipo as enum ('CLIENTE', 'ESTOQUE');
+create type grapple.pedido_situacao as enum ('ATIVO', 'ENTREGUE', 'CANCELADO');
+create type grapple.lote_situacao as enum ('EM_PRODUCAO', 'CONCLUIDO', 'CANCELADO');
 
 -- ---------- Acesso ----------
 create table grapple.usuarios (
@@ -20,202 +19,153 @@ create table grapple.usuarios (
   ativo boolean not null default true,
   criado_em timestamptz not null default now()
 );
-comment on table grapple.usuarios is 'Quem acessa o app da Grapple Sport. Perfis: admin, supervisor, comercial, cadastros, producao, financeiro, consulta.';
+comment on table grapple.usuarios is 'Quem acessa o app da Grapple. Perfis: admin, supervisor, comercial, pcp, producao, cadastros, consulta.';
 
 create table grapple.auditoria (
   id bigint generated always as identity primary key,
   em timestamptz not null default now(),
-  usuario text,
-  tabela text,
-  operacao text,
-  registro_id uuid,
-  dados jsonb
+  usuario text, tabela text, operacao text, registro_id uuid, dados jsonb
 );
-
 create table grapple.contadores (chave text primary key, valor integer not null default 0);
 
--- ---------- Cadastros ----------
-create table grapple.clientes (
-  id uuid primary key default gen_random_uuid(),
+-- ---------- Catálogo ----------
+create table grapple.tamanhos (
+  codigo text primary key,
+  familia text not null,
+  ordem integer not null default 99
+);
+comment on table grapple.tamanhos is 'Família: A = adulto (A0–A6), M = infantil (B2, M00–M4), F = feminino, * = letras (P, M, G…).';
+
+create table grapple.modelos (
+  chave text primary key,
   nome text not null,
-  razao_social text,
-  documento text,
-  inscricao_estadual text,
-  contato text,
-  telefone text,
-  email text,
-  endereco text,
-  cidade text,
-  uf text,
-  observacao text,
+  cor text,
+  categoria text,
   ativo boolean not null default true,
   criado_em timestamptz not null default now()
 );
-comment on table grapple.clientes is 'Empresas, academias e equipes que compram uniforme personalizado.';
+comment on table grapple.modelos is 'Modelo + cor = SKU sem o tamanho (o tamanho vira A*, M*…). Ex.: KPP-M* = kimono patch infantil preto. O lote de produção é sempre de um modelo.';
 
-create table grapple.tecidos (
-  id uuid primary key default gen_random_uuid(),
-  nome text not null unique,
-  descricao text
+create table grapple.skus (
+  sku text primary key,
+  modelo_chave text not null references grapple.modelos(chave) on update cascade,
+  tamanho text,
+  descricao text,
+  gtin text,
+  ativo boolean not null default true,
+  criado_em timestamptz not null default now()
 );
-create table grapple.cores (
-  id uuid primary key default gen_random_uuid(),
-  nome text not null unique
-);
-create table grapple.tamanhos (
-  codigo text primary key,
-  grupo text not null default 'Vestuário',
-  ordem integer not null default 99
-);
-comment on table grapple.tamanhos is 'Grupo separa as grades: Kimono adulto (A0–A6), Kimono infantil (M000–M4), Kimono feminino (F1–F4), Vestuário (PP–XGG).';
+create index on grapple.skus (modelo_chave);
 
-create table grapple.produtos (
+create table grapple.clientes (
   id uuid primary key default gen_random_uuid(),
-  referencia text not null unique,
   nome text not null,
-  categoria text,
-  tecido_base text,
-  grupo_tamanho text,
-  preco_venda numeric(12,2),
-  preco_custo numeric(12,2),
+  documento text,
+  endereco text, cidade text, uf text, cep text, telefone text, email text, observacao text,
+  ativo boolean not null default true,
+  criado_em timestamptz not null default now()
+);
+create unique index clientes_documento on grapple.clientes (regexp_replace(documento, '\D', '', 'g')) where documento is not null;
+
+create table grapple.etapas (
+  codigo text primary key,
+  nome text not null,
+  ordem integer not null,
   ativo boolean not null default true
 );
-comment on column grapple.produtos.grupo_tamanho is 'Grupo de tamanhos sugerido na grade do orçamento (ex.: Kimono adulto).';
+comment on table grapple.etapas is 'Etapas que o lote percorre depois do corte, na ordem. Editável.';
 
-create table grapple.vendedores (nome text primary key);
-create table grapple.formas_pagamento (nome text primary key);
-
--- ---------- Orçamentos ----------
-create table grapple.orcamentos (
-  id uuid primary key default gen_random_uuid(),
-  numero text not null unique,
-  tipo grapple.orcamento_tipo not null default 'CLIENTE',
-  cliente_id uuid references grapple.clientes(id) on delete set null,
-  cliente_nome text not null,
-  data date not null default current_date,
-  vendedor text,
-  forma_pagamento text,
-  parcelas integer,
-  prazo_dias_uteis integer,
-  previsao_entrega date,
-  validade_dias integer not null default 15,
-  desconto numeric(12,2) not null default 0,
-  observacoes text,
-  observacoes_internas text,
-  status grapple.orcamento_status not null default 'ELABORACAO',
-  revisao integer not null default 1,
-  pdf_revisao integer,
-  enviado_em timestamptz,
-  aprovado_em timestamptz,
-  recusado_em timestamptz,
-  motivo_recusa text,
-  pedido_id uuid,
-  criado_em timestamptz not null default now(),
-  criado_por text,
-  atualizado_em timestamptz not null default now()
-);
-comment on table grapple.orcamentos is 'CLIENTE = uniforme personalizado para uma empresa. ESTOQUE = produção para a loja própria. Fluxo: Em elaboração → Enviado → Aprovado → Pedido (ou Recusado).';
-create index on grapple.orcamentos (status);
-create index on grapple.orcamentos (cliente_id);
-
-create table grapple.orcamento_itens (
-  id uuid primary key default gen_random_uuid(),
-  orcamento_id uuid not null references grapple.orcamentos(id) on delete cascade,
-  ordem integer not null default 1,
-  tipo grapple.item_tipo not null default 'PRODUTO',
-  produto_id uuid references grapple.produtos(id) on delete set null,
-  referencia text,
-  descricao text not null,
-  tecido text,
-  cor text,
-  quantidade integer not null check (quantidade > 0),
-  valor_unitario numeric(12,2) not null default 0,
-  observacao text
-);
-comment on column grapple.orcamento_itens.quantidade is 'Total de peças do item (soma da grade quando houver grade).';
-create index on grapple.orcamento_itens (orcamento_id);
-create index on grapple.orcamento_itens (produto_id);
-
-create table grapple.orcamento_item_grade (
-  id uuid primary key default gen_random_uuid(),
-  item_id uuid not null references grapple.orcamento_itens(id) on delete cascade,
-  ordem integer not null default 1,
-  tamanho text not null,
-  quantidade integer not null check (quantidade > 0),
-  valor_unitario numeric(12,2)
-);
-comment on column grapple.orcamento_item_grade.valor_unitario is 'Preço deste tamanho; vazio = usa o valor unitário do item.';
-create index on grapple.orcamento_item_grade (item_id);
-
-create table grapple.orcamento_item_personalizacoes (
-  id uuid primary key default gen_random_uuid(),
-  item_id uuid not null references grapple.orcamento_itens(id) on delete cascade,
-  ordem integer not null default 1,
-  tipo grapple.personalizacao_tipo not null,
-  posicao text,
-  descricao text,
-  valor_adicional numeric(12,2) not null default 0
-);
-comment on column grapple.orcamento_item_personalizacoes.valor_adicional is 'Acréscimo por peça (somado ao preço de cada peça do item).';
-create index on grapple.orcamento_item_personalizacoes (item_id);
-
--- ---------- Pedidos ----------
+-- ---------- Pedidos (vindos do Tiny) ----------
 create table grapple.pedidos (
   id uuid primary key default gen_random_uuid(),
-  numero text not null unique,
-  tipo grapple.orcamento_tipo not null,
-  orcamento_id uuid references grapple.orcamentos(id),
+  origem text not null default 'TINY',
+  numero text not null,
+  tipo grapple.pedido_tipo not null default 'CLIENTE',
   cliente_id uuid references grapple.clientes(id) on delete set null,
   cliente_nome text not null,
-  data date not null default current_date,
+  data date,
   previsao_entrega date,
-  vendedor text,
-  forma_pagamento text,
-  parcelas integer,
+  validade_dias integer,
+  total_itens numeric(12,2),
   frete numeric(12,2) not null default 0,
   desconto numeric(12,2) not null default 0,
+  total numeric(12,2),
   observacoes text,
-  status grapple.pedido_status not null default 'ABERTO',
+  situacao grapple.pedido_situacao not null default 'ATIVO',
+  entregue_em timestamptz,
   cancelado_em timestamptz,
   motivo_cancelamento text,
+  arquivo_nome text,
   criado_em timestamptz not null default now(),
-  criado_por text
+  criado_por text,
+  unique (origem, numero)
 );
-comment on table grapple.pedidos is 'Pedido aprovado. Cada linha de pedido_itens (produto × cor × tamanho) é o saldo que as ordens de produção vão consumir.';
-create index on grapple.pedidos (orcamento_id);
+comment on table grapple.pedidos is 'Pedido/proposta importado do PDF do Tiny (origem TINY) ou lançado à mão para estoque (origem MANUAL).';
 create index on grapple.pedidos (cliente_id);
-alter table grapple.orcamentos add constraint orcamentos_pedido_fk foreign key (pedido_id) references grapple.pedidos(id) on delete set null;
-create index on grapple.orcamentos (pedido_id);
 
 create table grapple.pedido_itens (
   id uuid primary key default gen_random_uuid(),
   pedido_id uuid not null references grapple.pedidos(id) on delete cascade,
-  orcamento_item_id uuid,
   ordem integer not null default 1,
-  tipo grapple.item_tipo not null default 'PRODUTO',
-  produto_id uuid references grapple.produtos(id) on delete set null,
-  referencia text,
-  descricao text not null,
-  tecido text,
-  cor text,
-  tamanho text,
+  sku text not null references grapple.skus(sku) on update cascade,
+  descricao text,
   quantidade integer not null check (quantidade > 0),
-  valor_unitario numeric(12,2) not null default 0,
-  valor_adicional numeric(12,2) not null default 0,
-  personalizacoes jsonb not null default '[]',
+  unidade text default 'UN',
+  preco_unitario numeric(12,2),
+  total numeric(12,2)
+);
+create index on grapple.pedido_itens (pedido_id);
+create index on grapple.pedido_itens (sku);
+
+-- ---------- Lotes de produção ----------
+create table grapple.lotes (
+  id uuid primary key default gen_random_uuid(),
+  numero text not null unique,
+  modelo_chave text not null references grapple.modelos(chave) on update cascade,
+  etapa_codigo text not null references grapple.etapas(codigo) on update cascade,
+  situacao grapple.lote_situacao not null default 'EM_PRODUCAO',
+  previsao date,
+  observacao text,
+  criado_em timestamptz not null default now(),
+  criado_por text,
+  concluido_em timestamptz,
+  cancelado_em timestamptz,
+  motivo_cancelamento text
+);
+comment on table grapple.lotes is 'Lote de produção de um modelo (todos os tamanhos), montado no corte juntando o saldo de vários pedidos.';
+create index on grapple.lotes (modelo_chave);
+create index on grapple.lotes (etapa_codigo);
+
+create table grapple.lote_itens (
+  id uuid primary key default gen_random_uuid(),
+  lote_id uuid not null references grapple.lotes(id) on delete cascade,
+  sku text not null references grapple.skus(sku) on update cascade,
+  pedido_item_id uuid references grapple.pedido_itens(id),
+  quantidade integer not null check (quantidade > 0)
+);
+comment on column grapple.lote_itens.pedido_item_id is 'De qual pedido saem estas peças. Vazio = peças a mais para o estoque.';
+create index on grapple.lote_itens (lote_id);
+create index on grapple.lote_itens (pedido_item_id);
+create index on grapple.lote_itens (sku);
+
+create table grapple.lote_historico (
+  id bigint generated always as identity primary key,
+  lote_id uuid not null references grapple.lotes(id) on delete cascade,
+  etapa_codigo text,
+  evento text not null,
+  em timestamptz not null default now(),
+  usuario text,
   observacao text
 );
-comment on column grapple.pedido_itens.personalizacoes is 'Cópia das personalizações do item do orçamento: [{tipo, posicao, descricao, valor_adicional}].';
-create index on grapple.pedido_itens (pedido_id);
-create index on grapple.pedido_itens (produto_id);
+create index on grapple.lote_historico (lote_id);
 
 -- ---------- Dados iniciais ----------
-insert into grapple.tamanhos(codigo, grupo, ordem) values
-  ('M000','Kimono infantil',1),('M00','Kimono infantil',2),('M0','Kimono infantil',3),('M1','Kimono infantil',4),
-  ('M2','Kimono infantil',5),('M3','Kimono infantil',6),('M4','Kimono infantil',7),
-  ('F1','Kimono feminino',11),('F2','Kimono feminino',12),('F3','Kimono feminino',13),('F4','Kimono feminino',14),
-  ('A0','Kimono adulto',21),('A1','Kimono adulto',22),('A2','Kimono adulto',23),('A3','Kimono adulto',24),
-  ('A4','Kimono adulto',25),('A5','Kimono adulto',26),('A6','Kimono adulto',27),
-  ('PP','Vestuário',31),('P','Vestuário',32),('M','Vestuário',33),('G','Vestuário',34),('GG','Vestuário',35),
-  ('XG','Vestuário',36),('XGG','Vestuário',37),('ÚNICO','Vestuário',40);
-insert into grapple.formas_pagamento(nome) values ('PIX'),('Boleto'),('Cartão de crédito'),('Transferência'),('Dinheiro');
+insert into grapple.tamanhos(codigo, familia, ordem) values
+  ('B2','M',1),('M000','M',2),('M00','M',3),('M0','M',4),('M1','M',5),('M2','M',6),('M3','M',7),('M4','M',8),
+  ('F1','F',11),('F2','F',12),('F3','F',13),('F4','F',14),
+  ('A0','A',21),('A1','A',22),('A2','A',23),('A3','A',24),('A4','A',25),('A5','A',26),('A6','A',27),
+  ('PP','*',31),('P','*',32),('M','M',33),('G','*',34),('GG','*',35),('XG','*',36),('XGG','*',37),('UN','*',40);
+
+-- Etapas provisórias (o cliente ainda vai definir): editar em Cadastros › Etapas
+insert into grapple.etapas(codigo, nome, ordem) values
+  ('CORTE','Corte',1),('COSTURA','Costura',2),('ACABAMENTO','Acabamento',3),('EMBALAGEM','Embalagem',4);
