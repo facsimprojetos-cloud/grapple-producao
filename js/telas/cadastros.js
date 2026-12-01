@@ -12,15 +12,17 @@ const T = {
     { k: 'sku', r: 'SKU', req: true }, { k: 'modelo_chave', r: 'Modelo', tipo: 'lista', lista: c => c.modelos.map(m => m.chave), req: true },
     { k: 'tamanho', r: 'Tamanho', tipo: 'lista', lista: c => c.tamanhos.map(t => t.codigo) }, { k: 'gtin', r: 'GTIN / EAN' }, { k: 'descricao', r: 'Descrição no Tiny', largo: true }],
     cab: ['SKU', 'Modelo', 'Tam.', 'GTIN', 'Descrição no Tiny'], col: (x, c) => [h(x.sku), h(x.modelo_chave) + `<div class="peq muted">${h([c.modMap.get(x.modelo_chave)?.nome, c.modMap.get(x.modelo_chave)?.cor].filter(Boolean).join(' · '))}</div>`, h(x.tamanho || ''), h(x.gtin || ''), `<span class="peq">${h(x.descricao || '')}</span>`] },
-  consumo: { nome: 'Consumo de tecido', fonte: 'v_consumo_modelo', leitura: true, pk: 'modelo_chave', ordem: 'modelo_chave', campos: [],
-    cab: ['Modelo', 'Parte', 'Tecido', 'Rolo', 'Metros por peça', 'SKUs'],
-    col: x => [h(x.modelo_chave) + `<div class="peq muted">${h([x.modelo_nome, x.cor].filter(Boolean).join(' · '))}</div>`, x.parte === 'BLUSA' ? 'Blusa' : 'Calça', h(x.tecido),
-      Number(x.largura).toLocaleString('pt-BR', { minimumFractionDigits: 2 }) + ' m',
-      Number(x.metros_min) === Number(x.metros_max) ? Number(x.metros_min).toLocaleString('pt-BR') + ' m' : `${Number(x.metros_min).toLocaleString('pt-BR')} a ${Number(x.metros_max).toLocaleString('pt-BR')} m`, x.skus] },
   clientes: { nome: 'Clientes', pk: 'id', ordem: 'nome', ativo: true, perfil: ['cadastros', 'comercial'], campos: [
     { k: 'nome', r: 'Nome', req: true }, { k: 'documento', r: 'CNPJ / CPF' }, { k: 'telefone', r: 'Telefone' }, { k: 'email', r: 'E-mail' },
     { k: 'endereco', r: 'Endereço', largo: true }, { k: 'cidade', r: 'Cidade' }, { k: 'uf', r: 'UF' }, { k: 'cep', r: 'CEP' }, { k: 'observacao', r: 'Observação', largo: true }],
     cab: ['Cliente', 'Documento', 'Telefone', 'Cidade'], col: x => [h(x.nome), h(x.documento || ''), h(x.telefone || ''), h([x.cidade, x.uf].filter(Boolean).join('/'))] },
+  fornecedores: { nome: 'Fornecedores', pk: 'id', ordem: 'nome', ativo: true, perfil: ['cadastros', 'compras'], campos: [
+    { k: 'nome', r: 'Nome', req: true }, { k: 'documento', r: 'CNPJ / CPF' }, { k: 'contato', r: 'Contato' }, { k: 'telefone', r: 'Telefone / WhatsApp' },
+    { k: 'email', r: 'E-mail' }, { k: 'observacao', r: 'Observação', largo: true }],
+    cab: ['Fornecedor', 'Documento', 'Contato', 'Telefone'], col: x => [h(x.nome), h(x.documento || ''), h(x.contato || ''), h(x.telefone || '')] },
+  unidades: { nome: 'Unidades de medida', pk: 'codigo', ordem: 'codigo', campos: [
+    { k: 'codigo', r: 'Sigla (ex.: M, UN, KG)', req: true }, { k: 'nome', r: 'Nome', req: true }, { k: 'decimais', r: 'Casas decimais (0 a 4)', tipo: 'numero', req: true }],
+    cab: ['Sigla', 'Unidade', 'Casas decimais'], col: x => [h(x.codigo), h(x.nome), x.decimais] },
   etapas: { nome: 'Etapas de produção', pk: 'codigo', ordem: 'ordem', ativo: true, campos: [
     { k: 'codigo', r: 'Código (sem espaço, ex.: BORDADO)', req: true }, { k: 'nome', r: 'Nome', req: true }, { k: 'ordem', r: 'Ordem', tipo: 'numero', req: true }],
     cab: ['Ordem', 'Etapa', 'Código'], col: x => [x.ordem, h(x.nome), h(x.codigo)] },

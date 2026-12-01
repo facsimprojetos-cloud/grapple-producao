@@ -1,7 +1,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { SUPABASE_URL, SUPABASE_KEY, SCHEMA, EMPRESA } from './config.js';
 // Versão publicada: muda a cada atualização para o navegador não usar telas antigas do cache
-const VERSAO = '202612011600'; // atualizar a cada publicação
+const VERSAO = '202612011730'; // atualizar a cada publicação
 import { h, toast, modal } from './util.js';
 
 // Chegou pelo link de "Esqueci minha senha" do e-mail?
@@ -23,10 +23,14 @@ const ROTAS = [
   { grupo: 'Início' },
   { hash: '#/painel', nome: 'Painel', ico: '📊', modulo: 'painel' },
   { grupo: 'Pedidos' },
-  { hash: '#/pedidos', nome: 'Pedidos (Tiny)', ico: '📦', modulo: 'pedidos' },
+  { hash: '#/pedidos', nome: 'Pedidos (Tiny)', ico: '🧾', modulo: 'pedidos' },
   { grupo: 'Produção' },
   { hash: '#/agregador', nome: 'Montar lote', ico: '🧮', modulo: 'agregador' },
   { hash: '#/lotes', nome: 'Lotes de produção', ico: '🧵', modulo: 'lotes' },
+  { grupo: 'Suprimentos' },
+  { hash: '#/insumos', nome: 'Insumos e estoque', ico: '📦', modulo: 'insumos' },
+  { hash: '#/compras', nome: 'Compras', ico: '🛒', modulo: 'compras' },
+  { hash: '#/estrutura', nome: 'Estrutura de produto', ico: '🧩', modulo: 'estrutura' },
   { grupo: 'Gestão' },
   { hash: '#/cadastros', nome: 'Cadastros', ico: '🗂️', modulo: 'cadastros' },
   { hash: '#/usuarios', nome: 'Usuários', ico: '👥', modulo: 'usuarios', perfil: 'admin' },

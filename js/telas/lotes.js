@@ -1,5 +1,5 @@
 import { db, tem } from '../app.js';
-import { h, num, data, dataHora, chip, ler, toast, msgErro, modal, confirmar, pedirTexto, cadastros, nomeModelo, ordTam, hojeISO, imprimirHtml, cabecalhoDoc, nomeArquivo, tabelaTecido } from '../util.js';
+import { h, num, data, dataHora, chip, ler, toast, msgErro, modal, confirmar, pedirTexto, cadastros, nomeModelo, ordTam, hojeISO, imprimirHtml, cabecalhoDoc, nomeArquivo, qtd, numCampo } from '../util.js';
 
 let filtro = { busca: '', ver: 'producao' };
 let el0 = null;
@@ -20,6 +20,7 @@ export async function render(el) {
       <div class="d">${h(l.grade || '')}</div>
       <div class="d">${l.pedidos} pedido(s)${l.pecas_estoque ? ` · ${l.pecas_estoque} p/ estoque` : ''}</div>
       ${l.previsao ? `<div class="d">Prev. ${data(l.previsao)} ${l.previsao < hoje ? chip('atrasado', 'erro') : ''}</div>` : ''}
+      <div class="d">${l.corte_confirmado_em ? chip('Corte lançado', 'ok') : chip('Corte pendente', 'alerta')}</div>
     </article>`;
   el.innerHTML = `
     <div class="cab"><div><h1>Lotes de produção</h1><p>${filtro.ver === 'producao' ? 'Arraste o lote para a etapa em que ele está. Clique para ver a composição, imprimir a ficha ou concluir.' : 'Lotes concluídos e cancelados.'}</p></div>
@@ -44,7 +45,9 @@ export async function render(el) {
     col.ondragleave = () => col.classList.remove('over');
     col.ondrop = async (e) => {
       e.preventDefault(); col.classList.remove('over');
-      const { error } = await db.rpc('lote_mover', { p_id: e.dataTransfer.getData('text/plain'), p_etapa: col.dataset.col, p_obs: null });
+      const id = e.dataTransfer.getData('text/plain'), lote = lista.find(x => x.id === id);
+      if (lote && !lote.corte_confirmado_em && col.dataset.col !== etapas[0]?.codigo) return lancarCorte(id);
+      const { error } = await db.rpc('lote_mover', { p_id: id, p_etapa: col.dataset.col, p_obs: null });
       if (error) toast(msgErro(error), 'erro'); else toast('Lote movido.', 'ok');
       render(el);
     };
@@ -52,12 +55,12 @@ export async function render(el) {
 }
 
 async function dadosLote(id) {
-  const [[l], itens, hist, cad, tecido] = await Promise.all([
+  const [[l], itens, hist, cad, insumos] = await Promise.all([
     ler(db.from('v_lotes').select('*').eq('id', id)),
     ler(db.from('lote_itens').select('sku,quantidade,pedido_item_id,item:pedido_itens(pedido:pedidos(numero,cliente_nome,previsao_entrega,tipo))').eq('lote_id', id)),
     ler(db.from('lote_historico').select('*').eq('lote_id', id).order('id')),
     cadastros(db),
-    ler(db.from('v_lote_tecido').select('*').eq('lote_id', id)),
+    ler(db.from('v_lote_insumos').select('*').eq('lote_id', id).order('codigo')),
   ]);
   const sk = (s) => cad.skuMap.get(s) || { sku: s, tamanho: s };
   const tams = [...new Set(itens.map(i => i.sku))].sort((a, b) => ordTam(cad, sk(a).tamanho) - ordTam(cad, sk(b).tamanho));
@@ -70,7 +73,55 @@ async function dadosLote(id) {
     linhas.set(k, r);
   });
   const tot = {}; itens.forEach(i => { tot[i.sku] = (tot[i.sku] || 0) + i.quantidade; });
-  return { tecido, l, tams, linhas: [...linhas.values()].sort((a, b) => (a.numero === 'Estoque') - (b.numero === 'Estoque')), tot, hist, cad, sk };
+  return { insumos, l, tams, linhas: [...linhas.values()].sort((a, b) => (a.numero === 'Estoque') - (b.numero === 'Estoque')), tot, hist, cad, sk };
+}
+
+// Insumos do lote pela estrutura do produto (necessário = peças × consumo), com estoque atual e o que já foi baixado
+function tabelaInsumos(d, impressao = false) {
+  if (!d.insumos.length) return '<p class="muted peq">Nenhuma matéria-prima na estrutura deste modelo. Cadastre em Estrutura de produto.</p>';
+  const lancado = !!d.l.corte_confirmado_em;
+  return `<table><thead><tr><th>Código</th><th>Matéria-prima</th><th>Parte</th><th>Un.</th><th class="n">Necessário</th>
+    ${impressao ? '<th class="n">Consumido</th>' : `<th class="n">Estoque</th>${lancado ? '<th class="n">Baixado</th>' : ''}`}</tr></thead>
+    <tbody>${d.insumos.map(i => `<tr><td>${h(i.codigo)}</td><td class="forte">${h(i.nome)}</td><td>${h(i.partes || '')}</td><td>${h(i.unidade)}</td>
+      <td class="n">${qtd(i.necessario, i.decimais)}</td>
+      ${impressao ? '<td></td>' : `<td class="n" ${!lancado && Number(i.estoque) < Number(i.necessario) ? 'style="color:var(--erro);font-weight:700"' : ''}>${qtd(i.estoque, i.decimais)}</td>${lancado ? `<td class="n">${qtd(i.baixado, i.decimais)}</td>` : ''}`}</tr>`).join('')}</tbody></table>`;
+}
+
+// Janela de lançamento do corte: confere os insumos, mostra o estoque e baixa o que foi consumido
+async function lancarCorte(id) {
+  const d = await dadosLote(id), l = d.l;
+  if (l.corte_confirmado_em) return toast('O corte deste lote já foi lançado.', 'erro');
+  if (!tem('producao')) return toast('Lançar o corte exige o perfil Produção.', 'erro');
+  const ins = d.insumos.map(i => ({ ...i, baixar: Number(i.necessario) }));
+  const corpoLinhas = () => ins.map((i, k) => { const apos = Number(i.estoque) - (Number(String(i.baixar).replace(',', '.')) || 0);
+    return `<tr><td>${h(i.codigo)}</td><td class="forte">${h(i.nome)}<div class="peq muted">${h(i.partes || '')}</div></td><td>${h(i.unidade)}</td>
+      <td class="n">${qtd(i.necessario, i.decimais)}</td><td class="n">${qtd(i.estoque, i.decimais)}</td>
+      <td><input data-k="${k}" inputmode="decimal" value="${numCampo(i.baixar)}" style="width:110px;text-align:right"></td>
+      <td class="n" data-apos="${k}" style="${apos < 0 ? 'color:var(--erro);font-weight:700' : ''}">${qtd(apos, i.decimais)}</td></tr>`; }).join('');
+  const faltam = () => ins.filter(i => Number(i.estoque) - (Number(String(i.baixar).replace(',', '.')) || 0) < 0);
+  const m = modal({
+    titulo: `Lançar corte · ${l.numero} · ${l.modelo_nome}${l.cor ? ' · ' + l.cor : ''}`, largo: true,
+    corpo: `<p>${num(l.pecas)} peças (${h(l.grade || '')}). Confira o consumo de cada insumo, na unidade da matéria-prima. Ajuste se o corte gastou mais ou menos (sobra de enfesto, emendas). Ao confirmar, os insumos saem do estoque e o lote vai para a próxima etapa.</p>
+      ${ins.length ? `<div class="tabela-wrap"><table><thead><tr><th>Código</th><th>Matéria-prima</th><th>Un.</th><th class="n">Pela estrutura</th><th class="n">Em estoque</th><th>Consumo real</th><th class="n">Estoque após</th></tr></thead>
+        <tbody id="ins">${corpoLinhas()}</tbody></table></div>
+        <div id="aviso" class="aviso-box" style="margin-top:10px;${faltam().length ? '' : 'display:none'}">Estoque insuficiente em <b id="nfalta">${faltam().length}</b> insumo(s). Dá para lançar mesmo assim (o saldo fica negativo até a compra ser recebida), mas confira.</div>`
+        : '<div class="aviso-box">Este modelo não tem estrutura de produto: nenhum insumo será baixado. Cadastre a estrutura para controlar o consumo.</div>'}
+      <label class="campo" style="margin-top:10px">Observação<input id="obs-corte" placeholder="Ex.: enfesto 40 folhas, sobra de 2 m"></label>`,
+    botoes: [{ texto: 'Cancelar' }, { texto: 'Confirmar corte e baixar insumos', classe: 'pri', acao: async (el) => {
+      if (faltam().length && !await confirmar('Estoque insuficiente', `${faltam().map(i => h(i.nome)).join(', ')} vai(ão) ficar com estoque negativo. Lançar o corte assim mesmo?`, 'Lançar mesmo assim', 'perigo')) return false;
+      const linhas = ins.map(i => ({ mp_id: i.mp_id, quantidade: String(i.baixar).replace(',', '.') }));
+      const { error } = await db.rpc('lote_confirmar_corte', { p_id: l.id, p_linhas: linhas, p_obs: el.querySelector('#obs-corte').value });
+      if (error) { toast(msgErro(error), 'erro'); return false; }
+      toast(`Corte do ${l.numero} lançado. Insumos baixados.`, 'ok'); render(el0);
+    } }]
+  });
+  m.el.addEventListener('input', (e) => {
+    const x = e.target; if (x.dataset.k === undefined) return;
+    const i = ins[+x.dataset.k]; i.baixar = x.value;
+    const apos = Number(i.estoque) - (Number(String(x.value).replace(',', '.')) || 0), c = m.el.querySelector(`[data-apos="${x.dataset.k}"]`);
+    c.textContent = qtd(apos, i.decimais); c.style.color = apos < 0 ? 'var(--erro)' : ''; c.style.fontWeight = apos < 0 ? '700' : '';
+    const n = faltam().length; m.el.querySelector('#aviso').style.display = n ? '' : 'none'; m.el.querySelector('#nfalta').textContent = n;
+  });
 }
 
 function tabelaComposicao(d) {
@@ -97,7 +148,10 @@ async function abrir(id) {
     if (error) { toast(msgErro(error), 'erro'); return false; }
     toast('Lote reaberto.', 'ok'); render(el0);
   } });
-  if (emProd && tem('producao')) {
+  if (emProd && tem('producao') && !l.corte_confirmado_em) {
+    botoes.push({ texto: 'Lançar corte (baixar insumos)', classe: 'pri', acao: (el, fechar) => { fechar(); lancarCorte(l.id); return false; } });
+  }
+  if (emProd && tem('producao') && l.corte_confirmado_em) {
     botoes.push({ texto: 'Mover de etapa', acao: async (el) => {
       const etapa = el.querySelector('#etapa').value, obs = el.querySelector('#obs-mov').value;
       const { error } = await db.rpc('lote_mover', { p_id: l.id, p_etapa: etapa, p_obs: obs });
@@ -121,11 +175,12 @@ async function abrir(id) {
       ${l.observacao ? `<p style="margin-top:8px">${h(l.observacao)}</p>` : ''}
       ${l.motivo_cancelamento ? `<div class="erro-box">${h(l.motivo_cancelamento)}</div>` : ''}
       <h3 style="margin-top:12px">Composição</h3><div class="tabela-wrap">${tabelaComposicao(d)}</div>
-      <h3 style="margin-top:12px">Tecido para o corte</h3><div class="tabela-wrap">${tabelaTecido(d.tecido)}</div>
-      ${emProd && tem('producao') ? `<div class="grade g2" style="margin-top:12px"><label class="campo">Mover para<select id="etapa">${etapas.map(e => `<option value="${h(e.codigo)}" ${e.codigo === l.etapa_codigo ? 'selected' : ''}>${h(e.nome)}</option>`).join('')}</select></label>
+      <h3 style="margin-top:12px">Insumos ${l.corte_confirmado_em ? `${chip('Corte lançado', 'ok')} <span class="peq muted">${dataHora(l.corte_confirmado_em)} · ${h(l.corte_confirmado_por || '')}</span>` : chip('Corte pendente', 'alerta')}</h3>
+      <div class="tabela-wrap">${tabelaInsumos(d)}</div>
+      ${emProd && tem('producao') && l.corte_confirmado_em ? `<div class="grade g2" style="margin-top:12px"><label class="campo">Mover para<select id="etapa">${etapas.map(e => `<option value="${h(e.codigo)}" ${e.codigo === l.etapa_codigo ? 'selected' : ''}>${h(e.nome)}</option>`).join('')}</select></label>
         <label class="campo">Observação do movimento<input id="obs-mov" placeholder="Ex.: enviado para facção X"></label></div>` : ''}
       <h3 style="margin-top:12px">Histórico</h3>
-      <table><tbody>${d.hist.map(x => `<tr><td>${dataHora(x.em)}</td><td>${h({ CRIADO: 'Criado', ETAPA: 'Etapa', CONCLUIDO: 'Concluído', REABERTO: 'Reaberto', CANCELADO: 'Cancelado' }[x.evento] || x.evento)}
+      <table><tbody>${d.hist.map(x => `<tr><td>${dataHora(x.em)}</td><td>${h({ CRIADO: 'Criado', CORTE: 'Corte lançado', ETAPA: 'Etapa', CONCLUIDO: 'Concluído', REABERTO: 'Reaberto', CANCELADO: 'Cancelado' }[x.evento] || x.evento)}
         ${x.etapa_codigo ? '· ' + h(d.cad.etapas.find(e => e.codigo === x.etapa_codigo)?.nome || x.etapa_codigo) : ''}</td><td>${h(x.usuario || '')}</td><td>${h(x.observacao || '')}</td></tr>`).join('')}</tbody></table>`
   });
 }
@@ -139,8 +194,8 @@ function imprimirFicha(d) {
     <h3>Grade para o corte</h3>
     <table><thead><tr>${d.tams.map(s => `<th class="n">${h(d.sk(s).tamanho || s)}</th>`).join('')}<th class="n">Total</th></tr></thead>
       <tbody><tr style="font-size:14pt;font-weight:800">${d.tams.map(s => `<td class="n">${d.tot[s]}</td>`).join('')}<td class="n">${num(l.pecas)}</td></tr></tbody></table>
-    <h3>Tecido para o corte (metros lineares, sem sobra de enfesto)</h3>
-    ${tabelaTecido(d.tecido)}
+    <h3>Insumos para o corte (pela estrutura do produto)</h3>
+    ${tabelaInsumos(d, true)}
     <h3>Composição por pedido (para separar na embalagem)</h3>
     ${tabelaComposicao(d)}
     ${l.observacao ? `<h3>Observação</h3><p>${h(l.observacao)}</p>` : ''}

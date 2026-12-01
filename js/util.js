@@ -132,14 +132,17 @@ export function opcoes(lista, valor, rotulo = 'nome', id = 'id', vazio = 'Seleci
 const cache = {};
 export async function cadastros(db, forcar = false) {
   if (!forcar && cache.v && Date.now() - cache.t < 60000) return cache.v;
-  const [clientes, modelos, skus, tamanhos, etapas] = await Promise.all([
+  const [clientes, modelos, skus, tamanhos, etapas, unidades, fornecedores, mps] = await Promise.all([
     ler(db.from('clientes').select('*').order('nome')),
     ler(db.from('modelos').select('*').order('chave')),
     ler(db.from('skus').select('*').order('sku').limit(5000)),
     ler(db.from('tamanhos').select('*').order('ordem')),
     ler(db.from('etapas').select('*').order('ordem')),
+    ler(db.from('unidades').select('*').order('codigo')),
+    ler(db.from('fornecedores').select('*').order('nome')),
+    ler(db.from('materias_primas').select('*').order('nome')),
   ]);
-  cache.v = { clientes, modelos, skus, tamanhos, etapas, skuMap: new Map(skus.map(s => [s.sku, s])), modMap: new Map(modelos.map(m => [m.chave, m])) };
+  cache.v = { clientes, modelos, skus, tamanhos, etapas, unidades, fornecedores, mps, mpMap: new Map(mps.map(m => [m.id, m])), skuMap: new Map(skus.map(s => [s.sku, s])), modMap: new Map(modelos.map(m => [m.chave, m])) };
   cache.t = Date.now();
   return cache.v;
 }
@@ -160,6 +163,15 @@ export function tabelaTecido(linhas, vazio = 'Sem consumo de tecido cadastrado p
   return `<table><thead><tr><th>Parte</th><th>Tecido</th>${larg.map(x => `<th class="n">Rolo ${x.toLocaleString('pt-BR', { minimumFractionDigits: 2 })} m</th>`).join('')}</tr></thead>
     <tbody>${rows.map(r => `<tr><td>${r.parte === 'BLUSA' ? 'Blusa' : 'Calça'}</td><td class="forte">${h(r.tecido)}</td>${larg.map(x => `<td class="n">${fmt(r.m[x])}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
 }
+// quantidade na unidade da matéria-prima (decimais da unidade)
+export function qtd(v, dec = 2, un = '') {
+  if (v == null || v === '') return '—';
+  const n = Number(v);
+  return n.toLocaleString('pt-BR', { minimumFractionDigits: dec, maximumFractionDigits: dec }) + (un ? ' ' + un : '');
+}
+// número para campo de digitação, com vírgula (as funções do banco aceitam vírgula ou ponto)
+export const numCampo = (v) => v == null || v === '' ? '' : String(Number(Number(v).toFixed(4))).replace('.', ',');
+export const CATEGORIAS_MP = ['Tecido', 'Aviamento', 'Linha', 'Etiqueta', 'Patch / bordado', 'Embalagem', 'Outros'];
 export function somaDias(isoData, n) { const d = new Date(isoData + 'T12:00:00'); d.setDate(d.getDate() + n); return d.toLocaleDateString('en-CA'); }
 
 // ---------- Impressão ----------

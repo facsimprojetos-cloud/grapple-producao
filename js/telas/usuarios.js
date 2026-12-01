@@ -4,7 +4,7 @@ import { h, dataHora, chip, modal, ler, toast, msgErro, chamar, confirmar } from
 const PERFIS = [
   ['admin', 'Administrador (tudo)'], ['supervisor', 'Supervisor (reabre lotes concluídos, vê auditoria)'],
   ['comercial', 'Comercial (importa pedidos do Tiny, cancela e entrega pedidos)'], ['pcp', 'PCP (monta e cancela lotes de produção)'],
-  ['producao', 'Produção (move lotes entre etapas e conclui)'], ['cadastros', 'Cadastros (modelos, SKUs, etapas, tamanhos)'], ['consulta', 'Só consulta'],
+  ['producao', 'Produção (lança o corte, move lotes entre etapas e conclui)'], ['compras', 'Compras (matérias-primas, fornecedores, compras, estoque)'], ['cadastros', 'Cadastros (modelos, SKUs, etapas, tamanhos)'], ['consulta', 'Só consulta'],
 ];
 
 export async function render(el) {

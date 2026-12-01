@@ -1,5 +1,5 @@
 import { db, tem } from '../app.js';
-import { h, num, data, chip, ler, toast, msgErro, confirmar, cadastros, nomeModelo, ordTam, hojeISO, tabelaTecido } from '../util.js';
+import { h, num, data, chip, ler, toast, msgErro, confirmar, cadastros, nomeModelo, ordTam, hojeISO, qtd } from '../util.js';
 import { imprimirFichaLote } from './lotes.js';
 
 // Agregador: soma o saldo a produzir de todos os pedidos ativos, por modelo (modelo + cor) e tamanho.
@@ -64,7 +64,11 @@ async function iniciar(chave) {
       p.itens[i.sku] = { id: i.id, saldo: i.saldo, qtd: i.saldo };
       ped.set(i.pedido_id, p);
     });
-  const consumo = await ler(db.from('sku_consumo').select('sku,parte,tecido,largura,metros').in('sku', tams.map(s => s.sku)));
+  const [consumo, estoque] = await Promise.all([
+    ler(db.from('estrutura').select('sku,mp_id,parte,quantidade').in('sku', tams.map(s => s.sku))),
+    ler(db.from('v_estoque').select('id,codigo,nome,unidade,decimais,estoque,em_compra')),
+  ]);
+  consumo.forEach(c => { c.mp = estoque.find(m => m.id === c.mp_id); });
   montando = { chave, modelo: cad.modMap.get(chave), tams, consumo, linhas: [...ped.values()], extras: {}, previsao: '', observacao: '' };
   montar();
 }
@@ -81,8 +85,14 @@ function totais() {
 
 function htmlTecido() {
   const { t } = totais();
-  return tabelaTecido(montando.consumo.filter(c => t[c.sku] > 0).map(c => ({ ...c, metros: t[c.sku] * Number(c.metros) })),
-    montando.consumo.length ? 'Escolha as quantidades para ver o tecido.' : 'Este modelo ainda não tem consumo de tecido cadastrado.');
+  if (!montando.consumo.length) return '<p class="muted peq">Este modelo ainda não tem estrutura de produto. Cadastre em Suprimentos › Estrutura de produto.</p>';
+  const g = new Map();
+  montando.consumo.forEach(c => { if (!t[c.sku] || !c.mp) return; const r = g.get(c.mp_id) || { mp: c.mp, partes: new Set(), q: 0 }; r.q += t[c.sku] * Number(c.quantidade); if (c.parte) r.partes.add(c.parte); g.set(c.mp_id, r); });
+  if (!g.size) return '<p class="muted peq">Escolha as quantidades para ver os insumos.</p>';
+  return `<table><thead><tr><th>Matéria-prima</th><th>Parte</th><th>Un.</th><th class="n">Necessário</th><th class="n">Estoque</th><th class="n">Em compra</th></tr></thead>
+    <tbody>${[...g.values()].map(r => `<tr><td class="forte">${h(r.mp.codigo)} · ${h(r.mp.nome)}</td><td>${h([...r.partes].join(', '))}</td><td>${h(r.mp.unidade)}</td>
+      <td class="n forte">${qtd(r.q, r.mp.decimais)}</td><td class="n" ${Number(r.mp.estoque) < r.q ? 'style="color:var(--erro);font-weight:700"' : ''}>${qtd(r.mp.estoque, r.mp.decimais)}</td>
+      <td class="n">${Number(r.mp.em_compra) ? qtd(r.mp.em_compra, r.mp.decimais) : ''}</td></tr>`).join('')}</tbody></table>`;
 }
 
 function montar() {
@@ -102,8 +112,8 @@ function montar() {
         ${M.tams.map(s => `<td class="n"><input data-extra="${h(s.sku)}" value="${M.extras[s.sku] || ''}" placeholder="0" inputmode="numeric" style="width:56px;text-align:right"></td>`).join('')}
         <td class="n forte" id="tot-extra">${Object.values(M.extras).reduce((a, q) => a + (+q || 0), 0) || ''}</td></tr></tbody>
       <tfoot><tr><th colspan="4">Total do lote</th>${M.tams.map(s => `<th class="n" data-tt="${h(s.sku)}">${t[s.sku] || ''}</th>`).join('')}<th class="n" id="tot">${num(geral)}</th></tr></tfoot></table></div>
-    <div class="card" style="margin-top:12px"><h2>Tecido para o corte</h2><div id="tecido" class="tabela-wrap">${htmlTecido()}</div>
-      <p class="peq muted" style="margin-top:6px">Metros lineares pela planilha de consumo por SKU, sem sobra de enfesto.</p></div>
+    <div class="card" style="margin-top:12px"><h2>Insumos para o corte</h2><div id="tecido" class="tabela-wrap">${htmlTecido()}</div>
+      <p class="peq muted" style="margin-top:6px">Pela estrutura do produto. A baixa no estoque acontece no lançamento do corte, quando você confere o consumo real.</p></div>
     <div class="card grade g3" style="margin-top:12px">
       <label class="campo">Previsão de término<input type="date" id="prev" value="${h(M.previsao)}"></label>
       <label class="campo" style="grid-column:span 2">Observação (sai na ficha do lote)<input id="obs" value="${h(M.observacao)}" placeholder="Ex.: tecido rolo 12, enfesto 40 folhas"></label>

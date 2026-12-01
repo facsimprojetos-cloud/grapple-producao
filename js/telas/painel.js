@@ -2,11 +2,12 @@ import { db, ctx } from '../app.js';
 import { h, num, data, chip, ler, hojeISO, cadastros } from '../util.js';
 
 export async function render(el) {
-  const [peds, ag, lotes, cad] = await Promise.all([
+  const [peds, ag, lotes, cad, falta] = await Promise.all([
     ler(db.from('v_pedidos').select('id,numero,cliente_nome,tipo,previsao_entrega,pecas,alocado,produzido,saldo,status_producao').eq('situacao', 'ATIVO')),
     ler(db.from('v_agregador').select('modelo_chave,modelo_nome,cor,saldo')),
-    ler(db.from('v_lotes').select('id,numero,etapa_codigo,etapa_nome,pecas,previsao,modelo_nome,cor').eq('situacao', 'EM_PRODUCAO')),
+    ler(db.from('v_lotes').select('id,numero,etapa_codigo,etapa_nome,pecas,previsao,modelo_nome,cor,corte_confirmado_em').eq('situacao', 'EM_PRODUCAO')),
     cadastros(db),
+    ler(db.from('v_estoque').select('id,nome,unidade,decimais,a_comprar,estoque').eq('ativo', true).gt('a_comprar', 0)),
   ]);
   const hoje = hojeISO();
   const atrasados = peds.filter(p => p.previsao_entrega && p.previsao_entrega < hoje && p.status_producao !== 'PRONTO').sort((a, b) => a.previsao_entrega.localeCompare(b.previsao_entrega));
@@ -21,6 +22,10 @@ export async function render(el) {
       ${kpi('Sem lote (a produzir)', num(ag.reduce((a, x) => a + x.saldo, 0)), modelos.size + ' modelo(s)', '#/agregador', ag.length ? 'alerta' : '')}
       ${kpi('Em produção', num(lotes.reduce((a, l) => a + l.pecas, 0)), lotes.length + ' lote(s)', '#/lotes')}
       ${kpi('Pedidos prontos', prontos.length, 'para entregar', '#/pedidos', prontos.length ? 'ok' : '')}
+    </div>
+    <div class="grade g4" style="margin-top:12px">
+      ${kpi('Insumos a comprar', falta.length, falta.length ? falta.slice(0, 3).map(f => f.nome).join(', ') + (falta.length > 3 ? '…' : '') : 'estoque cobre a necessidade', '#/insumos', falta.length ? 'alerta' : 'ok')}
+      ${kpi('Lotes com corte pendente', lotes.filter(l => !l.corte_confirmado_em).length, 'aguardando lançamento do corte', '#/lotes', lotes.some(l => !l.corte_confirmado_em) ? 'alerta' : '')}
     </div>
     <div class="grade g2" style="margin-top:18px">
       <div class="card"><h2>Lotes por etapa</h2>
