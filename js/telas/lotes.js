@@ -1,5 +1,5 @@
 import { db, tem } from '../app.js';
-import { h, num, data, dataHora, chip, ler, toast, msgErro, modal, confirmar, pedirTexto, cadastros, nomeModelo, ordTam, hojeISO, imprimirHtml, cabecalhoDoc, nomeArquivo } from '../util.js';
+import { h, num, data, dataHora, chip, ler, toast, msgErro, modal, confirmar, pedirTexto, cadastros, nomeModelo, ordTam, hojeISO, imprimirHtml, cabecalhoDoc, nomeArquivo, tabelaTecido } from '../util.js';
 
 let filtro = { busca: '', ver: 'producao' };
 let el0 = null;
@@ -52,11 +52,12 @@ export async function render(el) {
 }
 
 async function dadosLote(id) {
-  const [[l], itens, hist, cad] = await Promise.all([
+  const [[l], itens, hist, cad, tecido] = await Promise.all([
     ler(db.from('v_lotes').select('*').eq('id', id)),
     ler(db.from('lote_itens').select('sku,quantidade,pedido_item_id,item:pedido_itens(pedido:pedidos(numero,cliente_nome,previsao_entrega,tipo))').eq('lote_id', id)),
     ler(db.from('lote_historico').select('*').eq('lote_id', id).order('id')),
     cadastros(db),
+    ler(db.from('v_lote_tecido').select('*').eq('lote_id', id)),
   ]);
   const sk = (s) => cad.skuMap.get(s) || { sku: s, tamanho: s };
   const tams = [...new Set(itens.map(i => i.sku))].sort((a, b) => ordTam(cad, sk(a).tamanho) - ordTam(cad, sk(b).tamanho));
@@ -69,7 +70,7 @@ async function dadosLote(id) {
     linhas.set(k, r);
   });
   const tot = {}; itens.forEach(i => { tot[i.sku] = (tot[i.sku] || 0) + i.quantidade; });
-  return { l, tams, linhas: [...linhas.values()].sort((a, b) => (a.numero === 'Estoque') - (b.numero === 'Estoque')), tot, hist, cad, sk };
+  return { tecido, l, tams, linhas: [...linhas.values()].sort((a, b) => (a.numero === 'Estoque') - (b.numero === 'Estoque')), tot, hist, cad, sk };
 }
 
 function tabelaComposicao(d) {
@@ -120,6 +121,7 @@ async function abrir(id) {
       ${l.observacao ? `<p style="margin-top:8px">${h(l.observacao)}</p>` : ''}
       ${l.motivo_cancelamento ? `<div class="erro-box">${h(l.motivo_cancelamento)}</div>` : ''}
       <h3 style="margin-top:12px">Composição</h3><div class="tabela-wrap">${tabelaComposicao(d)}</div>
+      <h3 style="margin-top:12px">Tecido para o corte</h3><div class="tabela-wrap">${tabelaTecido(d.tecido)}</div>
       ${emProd && tem('producao') ? `<div class="grade g2" style="margin-top:12px"><label class="campo">Mover para<select id="etapa">${etapas.map(e => `<option value="${h(e.codigo)}" ${e.codigo === l.etapa_codigo ? 'selected' : ''}>${h(e.nome)}</option>`).join('')}</select></label>
         <label class="campo">Observação do movimento<input id="obs-mov" placeholder="Ex.: enviado para facção X"></label></div>` : ''}
       <h3 style="margin-top:12px">Histórico</h3>
@@ -137,6 +139,8 @@ function imprimirFicha(d) {
     <h3>Grade para o corte</h3>
     <table><thead><tr>${d.tams.map(s => `<th class="n">${h(d.sk(s).tamanho || s)}</th>`).join('')}<th class="n">Total</th></tr></thead>
       <tbody><tr style="font-size:14pt;font-weight:800">${d.tams.map(s => `<td class="n">${d.tot[s]}</td>`).join('')}<td class="n">${num(l.pecas)}</td></tr></tbody></table>
+    <h3>Tecido para o corte (metros lineares, sem sobra de enfesto)</h3>
+    ${tabelaTecido(d.tecido)}
     <h3>Composição por pedido (para separar na embalagem)</h3>
     ${tabelaComposicao(d)}
     ${l.observacao ? `<h3>Observação</h3><p>${h(l.observacao)}</p>` : ''}

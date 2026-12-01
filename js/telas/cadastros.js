@@ -12,6 +12,11 @@ const T = {
     { k: 'sku', r: 'SKU', req: true }, { k: 'modelo_chave', r: 'Modelo', tipo: 'lista', lista: c => c.modelos.map(m => m.chave), req: true },
     { k: 'tamanho', r: 'Tamanho', tipo: 'lista', lista: c => c.tamanhos.map(t => t.codigo) }, { k: 'gtin', r: 'GTIN / EAN' }, { k: 'descricao', r: 'Descrição no Tiny', largo: true }],
     cab: ['SKU', 'Modelo', 'Tam.', 'GTIN', 'Descrição no Tiny'], col: (x, c) => [h(x.sku), h(x.modelo_chave) + `<div class="peq muted">${h([c.modMap.get(x.modelo_chave)?.nome, c.modMap.get(x.modelo_chave)?.cor].filter(Boolean).join(' · '))}</div>`, h(x.tamanho || ''), h(x.gtin || ''), `<span class="peq">${h(x.descricao || '')}</span>`] },
+  consumo: { nome: 'Consumo de tecido', fonte: 'v_consumo_modelo', leitura: true, pk: 'modelo_chave', ordem: 'modelo_chave', campos: [],
+    cab: ['Modelo', 'Parte', 'Tecido', 'Rolo', 'Metros por peça', 'SKUs'],
+    col: x => [h(x.modelo_chave) + `<div class="peq muted">${h([x.modelo_nome, x.cor].filter(Boolean).join(' · '))}</div>`, x.parte === 'BLUSA' ? 'Blusa' : 'Calça', h(x.tecido),
+      Number(x.largura).toLocaleString('pt-BR', { minimumFractionDigits: 2 }) + ' m',
+      Number(x.metros_min) === Number(x.metros_max) ? Number(x.metros_min).toLocaleString('pt-BR') + ' m' : `${Number(x.metros_min).toLocaleString('pt-BR')} a ${Number(x.metros_max).toLocaleString('pt-BR')} m`, x.skus] },
   clientes: { nome: 'Clientes', pk: 'id', ordem: 'nome', ativo: true, perfil: ['cadastros', 'comercial'], campos: [
     { k: 'nome', r: 'Nome', req: true }, { k: 'documento', r: 'CNPJ / CPF' }, { k: 'telefone', r: 'Telefone' }, { k: 'email', r: 'E-mail' },
     { k: 'endereco', r: 'Endereço', largo: true }, { k: 'cidade', r: 'Cidade' }, { k: 'uf', r: 'UF' }, { k: 'cep', r: 'CEP' }, { k: 'observacao', r: 'Observação', largo: true }],
@@ -26,11 +31,11 @@ const T = {
 let aba = 'modelos';
 let busca = '';
 
-const podeEditar = (t) => (t.perfil || ['cadastros']).some(p => tem(p));
+const podeEditar = (t) => !t.leitura && (t.perfil || ['cadastros']).some(p => tem(p));
 
 export async function render(el) {
   const t = T[aba], c = await cadastros(db, true);
-  const lista = (await ler(db.from(aba).select('*').order(t.ordem))).filter(x => !busca || JSON.stringify(t.col(x, c)).toLowerCase().includes(busca.toLowerCase()));
+  const lista = (await ler(db.from(t.fonte || aba).select('*').order(t.ordem))).filter(x => !busca || JSON.stringify(t.col(x, c)).toLowerCase().includes(busca.toLowerCase()));
   const ed = podeEditar(t);
   const chave = x => Array.isArray(t.pk) ? t.pk.map(k => x[k]).join('|') : x[t.pk];
   el.innerHTML = `

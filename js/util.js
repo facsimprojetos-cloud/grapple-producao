@@ -149,6 +149,17 @@ export const STATUS_PROD = { AGUARDANDO: ['Aguardando lote', 'alerta'], PARCIAL:
   PRONTO: ['Pronto', 'ok'], ENTREGUE: ['Entregue', 'ok'], CANCELADO: ['Cancelado', 'erro'] };
 export const nomeModelo = (m) => m ? [m.nome, m.cor].filter(Boolean).join(' · ') : '';
 export const ordTam = (cad, t) => cad.tamanhos.find(x => x.codigo === t)?.ordem ?? 99;
+// linhas: [{parte, tecido, largura, metros}] → tabela com uma linha por parte+tecido e uma coluna por largura de rolo
+export function tabelaTecido(linhas, vazio = 'Sem consumo de tecido cadastrado para estes SKUs.') {
+  if (!linhas.length) return `<p class="muted peq">${vazio}</p>`;
+  const larg = [...new Set(linhas.map(l => Number(l.largura)))].sort();
+  const g = new Map();
+  linhas.forEach(l => { const k = l.parte + '|' + l.tecido; const r = g.get(k) || { parte: l.parte, tecido: l.tecido, m: {} }; r.m[Number(l.largura)] = (r.m[Number(l.largura)] || 0) + Number(l.metros); g.set(k, r); });
+  const fmt = (v) => v == null ? '<span class="muted">—</span>' : v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' m';
+  const rows = [...g.values()].sort((a, b) => a.parte.localeCompare(b.parte) || a.tecido.localeCompare(b.tecido));
+  return `<table><thead><tr><th>Parte</th><th>Tecido</th>${larg.map(x => `<th class="n">Rolo ${x.toLocaleString('pt-BR', { minimumFractionDigits: 2 })} m</th>`).join('')}</tr></thead>
+    <tbody>${rows.map(r => `<tr><td>${r.parte === 'BLUSA' ? 'Blusa' : 'Calça'}</td><td class="forte">${h(r.tecido)}</td>${larg.map(x => `<td class="n">${fmt(r.m[x])}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+}
 export function somaDias(isoData, n) { const d = new Date(isoData + 'T12:00:00'); d.setDate(d.getDate() + n); return d.toLocaleDateString('en-CA'); }
 
 // ---------- Impressão ----------
