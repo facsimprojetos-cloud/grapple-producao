@@ -1,6 +1,6 @@
-# GRAPPLE SPORT — Pedidos do Tiny e lotes de produção
+# CRESCER GRUPO — Pedidos do Tiny, produção e suprimentos
 
-App web (HTML + JavaScript puro, sem build) para GitHub Pages em **https://grapple.gutgestao.com.br**, com banco no Supabase (projeto **PROJETOS**, schema **`grapple`**). Mesmo padrão dos apps KLINIK e YAZFIT.
+App web (HTML + JavaScript puro, sem build) para GitHub Pages em **https://grapple.gutgestao.com.br**, com banco no Supabase (projeto **PROJETOS**, schema **`grapple`**). Mesmo padrão dos apps KLINIK e YAZFIT. (O nome técnico `grapple` do schema, do repositório e do endereço ficou da primeira versão, quando a empresa se chamava Grapple Sport.)
 
 ## A ideia: agregador de produção
 Os pedidos chegam do Tiny (ERP) com **SKU + quantidade**. Em vez de produzir pedido a pedido, o sistema **soma o saldo de todos os pedidos por modelo** e o PCP monta um **lote de produção** a partir do corte (ex.: 10 clientes pedindo o mesmo kimono → um lote de 100 peças). O lote caminha pelas etapas até o fim, e cada peça continua amarrada ao pedido de onde veio.

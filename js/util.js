@@ -192,7 +192,7 @@ export function imprimirHtml(html, nome) {
 }
 
 export function cabecalhoDoc(titulo, linha2) {
-  return `<div class="topo"><div class="logo">GRAPPLE<small>SPORT</small></div>
+  return `<div class="topo"><div class="logo">CRESCER<small>GRUPO</small></div>
     <div class="tit"><b>${h(titulo)}</b>${h(linha2 || '')}</div></div>`;
 }
 
