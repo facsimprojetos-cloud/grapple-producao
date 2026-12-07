@@ -31,7 +31,7 @@ export async function render(el) {
     <div class="cab"><div><h1>Pedidos</h1><p>Importe o PDF da proposta/pedido do Tiny. As peças entram no saldo a produzir e são juntadas em lotes em <a href="#/agregador">Montar lote</a>.</p></div>
       ${pode ? `<div class="acoes"><label class="btn acento" style="cursor:pointer">⬆ Importar PDF do Tiny<input type="file" id="pdfs" accept="application/pdf,.pdf" multiple hidden></label>
         <button class="btn" id="estoque">+ Produção para estoque</button></div>` : ''}</div>
-    <div id="soltar" class="card" style="border:2px dashed var(--linha);text-align:center;color:var(--sub);${pode ? '' : 'display:none'}">Arraste aqui um ou mais PDFs de proposta/pedido do Tiny</div>
+    <div id="soltar" class="card" style="border:2px dashed var(--linha);text-align:center;color:var(--sub);${pode ? '' : 'display:none'}">Arraste aqui um ou mais PDFs do Tiny (proposta comercial, pedido ou ordem de compra)</div>
     <div class="filtros">
       <label class="campo">Buscar<input id="busca" value="${h(filtro.busca)}" placeholder="Número, cliente…"></label>
       <label class="campo">Situação<select id="status">${[['ATIVOS', 'Ativos'], ['', 'Todos'], ...Object.entries(STATUS_PROD).map(([k, v]) => [k, v[0]])].map(([k, r]) => `<option value="${k}" ${filtro.status === k ? 'selected' : ''}>${r}</option>`).join('')}</select></label>
@@ -83,15 +83,17 @@ function revisar(r, cad) {
     let resultado = false;
     const novos = r.itens.filter(i => !cad.skuMap.has(i.sku));
     const soma = r.itens.reduce((a, i) => a + (i.quantidade || 0), 0);
+    const tipo0 = r.tipo_sugerido || 'CLIENTE';
     const m = modal({
       titulo: `Conferir ${r.tipo_documento || 'pedido'} ${r.numero || ''} · ${r.arquivo_nome}`, largo: true,
       corpo: `${r.avisos.length ? `<div class="aviso-box">${r.avisos.map(h).join('<br>')}</div>` : ''}
         <form id="fi" class="grade g4">
           <label class="campo">Número no Tiny *<input name="numero" required value="${h(r.numero || '')}"></label>
-          <label class="campo" style="grid-column:span 2">Cliente *<input name="nome" required value="${h(r.cliente.nome || '')}"></label>
-          <label class="campo">CNPJ / CPF<input name="documento" value="${h(r.cliente.documento || '')}"></label>
+          <label class="campo">Tipo<select name="tipo"><option value="CLIENTE"${tipo0 === 'CLIENTE' ? ' selected' : ''}>Pedido de cliente</option><option value="ESTOQUE"${tipo0 === 'ESTOQUE' ? ' selected' : ''}>Produção para estoque</option></select></label>
+          <label class="campo" id="c-nome">Cliente *<input name="nome" ${tipo0 === 'CLIENTE' ? 'required' : ''} value="${h(r.cliente.nome || '')}"></label>
+          <label class="campo" id="c-doc">CNPJ / CPF<input name="documento" value="${h(r.cliente.documento || '')}"></label>
           <label class="campo">Data<input type="date" name="data" value="${h(r.data || hojeISO())}"></label>
-          <label class="campo">Previsão de entrega<input type="date" name="previsao_entrega" value=""></label>
+          <label class="campo">Previsão de entrega<input type="date" name="previsao_entrega" value="${h(r.previsao_entrega || '')}"></label>
           <label class="campo" style="grid-column:span 2">Observações<input name="observacoes" value="${h(r.observacoes || '')}" placeholder="Ex.: prazo de entrega duas semanas"></label>
         </form>
         <p class="peq muted" style="margin:8px 0">${h([r.cliente.endereco, [r.cliente.cidade, r.cliente.uf].filter(Boolean).join('/'), r.cliente.telefone].filter(Boolean).join(' · '))}</p>
@@ -100,15 +102,16 @@ function revisar(r, cad) {
             return `<tr><td class="forte">${h(i.sku)}</td><td>${s ? h(nomeModelo(mo)) : chip('SKU novo', 'alerta')}</td><td>${h(s?.tamanho || '')}</td>
               <td class="peq">${h(i.descricao)}</td><td class="n">${num(i.quantidade)}</td><td class="n">${i.preco_unitario != null ? moeda(i.preco_unitario) : ''}</td><td class="n">${i.total != null ? moeda(i.total) : ''}</td></tr>`; }).join('')}</tbody>
           <tfoot><tr><th colspan="4">${r.itens.length} itens</th><th class="n">${num(soma)}</th><th class="n">Frete ${moeda(r.frete || 0)}</th><th class="n">${r.total != null ? moeda(r.total) : ''}</th></tr></tfoot></table></div>
+        ${r.fornecedor ? `<p class="peq muted">Ordem de compra para o fornecedor <b>${h(r.fornecedor)}</b>${tipo0 === 'ESTOQUE' ? ': entra como produção para o estoque da loja.' : '.'}</p>` : ''}
         ${novos.length ? `<p class="peq" style="color:var(--alerta)">${novos.length} SKU(s) ainda não estão no catálogo e serão cadastrados automaticamente. Confira o modelo deles depois em Cadastros › SKUs.</p>` : ''}`,
       botoes: [{ texto: 'Parar', acao: () => { resultado = 'parar'; } }, { texto: 'Pular este' },
         { texto: 'Importar', classe: 'pri', acao: async (el) => {
           const f = el.querySelector('#fi'); if (!f.reportValidity()) return false;
           const d = Object.fromEntries(new FormData(f));
-          const p = { origem: 'TINY', tipo: 'CLIENTE', numero: d.numero.trim(), data: d.data, previsao_entrega: d.previsao_entrega || null,
+          const p = { origem: 'TINY', tipo: d.tipo || 'CLIENTE', numero: d.numero.trim(), data: d.data, previsao_entrega: d.previsao_entrega || null,
             validade_dias: r.validade_dias, total_itens: r.total_itens, frete: r.frete, desconto: r.desconto, total: r.total,
             observacoes: d.observacoes, arquivo_nome: r.arquivo_nome,
-            cliente: { ...r.cliente, nome: d.nome.trim(), documento: d.documento.trim() },
+            cliente: d.tipo === 'ESTOQUE' ? {} : { ...r.cliente, nome: d.nome.trim(), documento: d.documento.trim() },
             itens: r.itens.map(i => ({ sku: i.sku, descricao: i.descricao, quantidade: i.quantidade, unidade: i.unidade, preco_unitario: i.preco_unitario, total: i.total })) };
           let { error } = await db.rpc('pedido_importar', { p, p_substituir: false });
           if (error && /JA_IMPORTADO/.test(error.message)) {
@@ -116,9 +119,13 @@ function revisar(r, cad) {
             ({ error } = await db.rpc('pedido_importar', { p, p_substituir: true }));
           }
           if (error) { toast(msgErro(error), 'erro'); return false; }
-          toast(`Pedido ${p.numero} importado: ${num(soma)} peças.`, 'ok'); resultado = true;
+          toast(`${p.tipo === 'ESTOQUE' ? 'Produção para estoque' : 'Pedido'} ${p.numero} importado: ${num(soma)} peças.`, 'ok'); resultado = true;
         } }]
     });
+    const fi = m.el.querySelector('#fi'), selTipo = fi.querySelector('[name=tipo]');
+    const ajustaTipo = () => { const est = selTipo.value === 'ESTOQUE'; fi.querySelector('[name=nome]').required = !est;
+      ['#c-nome', '#c-doc'].forEach(q => { fi.querySelector(q).style.opacity = est ? .45 : 1; }); };
+    selTipo.addEventListener('change', ajustaTipo); ajustaTipo();
     const obs = new MutationObserver(() => { if (!document.body.contains(m.el)) { obs.disconnect(); res(resultado); } });
     obs.observe(document.getElementById('modal-raiz'), { childList: true });
   });

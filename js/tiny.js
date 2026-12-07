@@ -1,4 +1,4 @@
-// Leitor do PDF de "Proposta Comercial" / "Pedido" exportado do Tiny ERP.
+// Leitor do PDF de "Proposta Comercial" / "Pedido" / "Ordem de Compra" exportado do Tiny ERP.
 // Usa as posições do texto (pdf.js): as colunas da tabela de itens são achadas pelo cabeçalho (Item, SKU, Qtd, Un, Preço un, Total).
 // Funciona no navegador e no Node (o pdf.js é passado como parâmetro).
 
@@ -27,6 +27,7 @@ function linhas(itens) {
 
 export async function lerPropostaTiny(pdfjs, dados) {
   const paginas = await textos(pdfjs, dados);
+  if (linhas(paginas[0] || []).some(l => /Ordem de Compra\s*N/i.test(l.texto))) return lerOrdemCompra(paginas);
   const todas = paginas.flat();
   const L = linhas(paginas[0] || []);
   const achar = (re) => L.findIndex(l => re.test(l.texto));
@@ -120,5 +121,78 @@ export async function lerPropostaTiny(pdfjs, dados) {
   r.itens.forEach((it, i) => { if (it.quantidade == null) r.avisos.push(`Item ${i + 1} (${it.sku}): quantidade não lida.`); });
   const soma = r.itens.reduce((a, it) => a + (it.total || 0), 0);
   if (r.total_itens != null && Math.abs(soma - r.total_itens) > 0.05) r.avisos.push(`Soma dos itens (${soma.toFixed(2)}) diferente do total dos itens do PDF (${r.total_itens.toFixed(2)}).`);
+  return r;
+}
+
+// ---------- Ordem de Compra do Tiny ----------
+// Layout: "Ordem de Compra Nº X", fornecedor (ex.: PRODUÇÃO), Número do pedido, Data, Data prevista;
+// itens com a descrição numa linha e "SKU: XXX" logo abaixo; colunas Item | GTIN / Cod. Fornecedor | Qtde | Un | Valor | IPI % | Total.
+function lerOrdemCompra(paginas) {
+  const L = linhas(paginas[0] || []);
+  const dataISO = (t) => { const m = String(t || '').match(/(\d{2})\/(\d{2})\/(\d{4})/); return m ? `${m[3]}-${m[2]}-${m[1]}` : null; };
+  const r = { origem: 'TINY', numero: null, tipo_documento: 'Ordem de Compra', tipo_sugerido: 'ESTOQUE', fornecedor: null, cliente: {}, observacoes: '',
+    data: null, previsao_entrega: null, validade_dias: null, total_itens: null, frete: null, desconto: null, total: null, itens: [], avisos: [] };
+  for (const l of L) { const m = l.texto.match(/Ordem de Compra\s*N[ºo°.]*\s*([\w\-\/]+)/i); if (m) { r.numero = 'OC-' + m[1]; break; } }
+  // campos à direita: rótulo e valor na mesma linha
+  const campo = (re) => { for (const l of L) { const i = l.itens.findIndex(x => re.test(x.s)); if (i >= 0) return limpa(l.itens.slice(i + 1).map(x => x.s).join(' ')); } return null; };
+  r.data = dataISO(campo(/^Data$/i));
+  r.previsao_entrega = dataISO(campo(/^Data prevista$/i));
+  // fornecedor: texto à esquerda entre "Fornecedor" e "Itens da compra"
+  const iF = L.findIndex(l => /^Fornecedor$/i.test(l.texto)), iI = L.findIndex(l => /^Itens da compra/i.test(l.texto));
+  if (iF >= 0) {
+    const esq = []; for (let i = iF + 1; i < (iI > iF ? iI : L.length); i++) L[i].itens.filter(x => x.x < 300).forEach(x => esq.push(x.s));
+    r.fornecedor = limpa(esq[0] || ''); if (esq.length > 1) r.observacoes = limpa(esq.slice(1).join(' · '));
+  }
+  r.cliente.nome = r.fornecedor || '';
+  if (r.fornecedor && !/produ[çc][ãa]o|estoque/i.test(r.fornecedor)) r.tipo_sugerido = 'CLIENTE';
+
+  let cols = null;
+  paginas.forEach(pg => {
+    const PL = linhas(pg);
+    const cab = PL.find(l => l.itens.some(i => /^Item$/i.test(i.s)) && l.itens.some(i => /^Qtde?$|^Qtd/i.test(i.s)));
+    if (cab) {
+      const c = (re) => cab.itens.find(i => re.test(i.s));
+      cols = { item: c(/^Item$/i), gtin: c(/^GTIN/i), qtd: c(/^Qtd/i), un: c(/^Un$/i), preco: c(/^Valor/i), ipi: c(/^IPI/i), total: c(/^Total$/i) };
+      cols.y = cab.y;
+    }
+    if (!cols) return;
+    const topo = cab ? cab.y - TOL : Infinity;
+    const rod = PL.find(l => l.y < topo && /^Total de produtos|^Total do pedido|^Observa[çc]/i.test(l.texto));
+    const base = rod ? rod.y + TOL : -Infinity;
+    const faixa = pg.filter(i => i.y < topo && i.y > base);
+    const xItem = cols.item.x;
+    const colunaDe = (i) => {
+      let melhor = null, dmin = Infinity;
+      for (const k of ['gtin', 'qtd', 'un', 'preco', 'ipi', 'total']) {
+        const hd = cols[k]; if (!hd) continue;
+        const d = Math.min(Math.abs(i.x - hd.x), Math.abs(i.x + i.w - (hd.x + hd.w)));
+        if (d < dmin) { dmin = d; melhor = k; }
+      }
+      return melhor;
+    };
+    const skus = faixa.filter(i => /^SKU\s*:/i.test(i.s) && Math.abs(i.x - xItem) < 20).sort((a, b) => b.y - a.y);
+    let teto = topo;
+    skus.forEach(s => {
+      const bloco = faixa.filter(i => i.y > s.y - TOL && i.y < teto);
+      const descr = bloco.filter(i => i !== s && i.x < (cols.gtin?.x ?? 200) - 5).sort((a, b) => b.y - a.y).map(i => i.s);
+      const vals = {}; bloco.filter(i => i.x >= (cols.gtin?.x ?? 200) - 5).forEach(i => { const k = colunaDe(i); if (k && vals[k] == null) vals[k] = i.s; });
+      const qtd = num(vals.qtd), preco = num(vals.preco), total = num(vals.total);
+      r.itens.push({ sku: s.s.replace(/^SKU\s*:\s*/i, '').trim().toUpperCase(), gtin: vals.gtin || null, descricao: limpa(descr.join(' ')), linhas: descr,
+        quantidade: qtd, unidade: vals.un || 'UN', preco_unitario: preco, total: total ?? (qtd != null && preco != null ? Math.round(qtd * preco * 100) / 100 : null) });
+      teto = s.y - TOL;
+    });
+  });
+
+  const TL = linhas(paginas.flat());
+  const tot = (re) => { const l = TL.find(l => re.test(l.texto)); const v = l?.itens.at(-1)?.s; return v && /^[\d.]+,\d+$/.test(v) ? num(v) : null; };
+  r.total_itens = tot(/^Total de produtos/i); r.total = tot(/^Total do pedido/i);
+  const iObs = TL.findIndex(l => /^Observa[çc][õo]es$/i.test(l.texto));
+  if (iObs >= 0) { const o = TL.slice(iObs + 1).filter(l => !/^P[áa]gina \d/i.test(l.texto)).map(l => l.texto).join(' '); r.observacoes = limpa([r.observacoes, o].filter(Boolean).join(' · ')); }
+
+  if (!r.numero) r.avisos.push('Não achei o número da ordem de compra.');
+  if (!r.itens.length) r.avisos.push('Não achei itens na ordem de compra.');
+  r.itens.forEach((it, i) => { if (it.quantidade == null) r.avisos.push(`Item ${i + 1} (${it.sku}): quantidade não lida.`); if (!it.sku) r.avisos.push(`Item ${i + 1}: SKU não lido.`); });
+  const soma = r.itens.reduce((a, it) => a + (it.total || 0), 0);
+  if (r.total_itens != null && Math.abs(soma - r.total_itens) > 0.05) r.avisos.push(`Soma dos itens (${soma.toFixed(2)}) diferente do total de produtos do PDF (${r.total_itens.toFixed(2)}).`);
   return r;
 }
